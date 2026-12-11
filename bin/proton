@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # ----------------------------------------------------------------------------
-# Proton runner - a feature-rich wrapper around GE-Proton (GloriousEggroll).
+# Proton LW - a lightweight runner around GE-Proton (GloriousEggroll).
 # ----------------------------------------------------------------------------
 
 # --- Resolve our own path (used by make-desktop / completion / man) ----------
@@ -62,6 +62,88 @@ PROTON_URL_CACHE_TTL="${PROTON_URL_CACHE_TTL:-3600}"
 # Directory for per-exe auto-install decisions. Created lazily, only when a
 # decision actually needs to be recorded.
 AUTO_INSTALL_DIR="${AUTO_INSTALL_DIR:-$HOME/.config/proton/auto-install}"
+
+# Write the embedded Proton LW icon (SVG) to $1.
+proton_write_embedded_icon() {
+    local dest="$1"
+    mkdir -p "$(dirname -- "$dest")" || return 1
+    cat > "$dest" <<'PROTON_ICON_SVG'
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Plasma window with Windows panes logo">
+  <defs>
+    <linearGradient id="pane" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#22d3ee"/>
+      <stop offset="1" stop-color="#2563eb"/>
+    </linearGradient>
+    <filter id="shadow" filterUnits="userSpaceOnUse" x="0" y="0" width="256" height="256">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
+    <!-- Breeze window shape: small radius on top corners, square bottom -->
+    <path id="winshape" d="M28 216V40Q28 34 34 34h188q6 0 6 6v176q0 6-6 6H34q-6 0-6-6z"/>
+    <clipPath id="winclip">
+      <path d="M28 216V40Q28 34 34 34h188q6 0 6 6v176q0 6-6 6H34q-6 0-6-6z"/>
+    </clipPath>
+  </defs>
+
+  <g transform="translate(128 128) scale(1.2) translate(-128 -128)">
+  <!-- drop shadow -->
+  <use href="#winshape" transform="translate(0 6)" fill="#000000" opacity="0.35" filter="url(#shadow)"/>
+
+  <!-- window frame / client area (Breeze Dark Window #202326) -->
+  <use href="#winshape" fill="#202326" stroke="#454b54" stroke-width="2" stroke-linejoin="round" clip-path="url(#winclip)"/>
+
+  <g clip-path="url(#winclip)">
+    <!-- Breeze Dark titlebar: Header BackgroundNormal 41,44,48 -->
+    <rect x="28" y="34" width="200" height="31" fill="#292c30"/>
+    <!-- active-window accent line (DecorationFocus 61,174,233) -->
+    <rect x="28" y="62" width="200" height="3" fill="#3daee9"/>
+  </g>
+
+  <!-- titlebar app icon: panes-only mark taken from the main logo -->
+  <path fill="url(#pane)" transform="translate(39 41) scale(0.625)"
+        d="M0 3.449L9.75 2.1v9.451H0m10.949-9.602L24 0v11.4H10.949M0 12.6h9.75v9.451L0 20.699M10.949 12.6H24V24l-12.9-1.801z"/>
+
+  <!-- window title -->
+  <text x="62" y="54" font-family="Noto Sans, sans-serif" font-size="12.5" font-weight="600" fill="#fcfcfc">Proton LW</text>
+  <!-- Breeze caption buttons: exact breeze-dark glyph paths
+       (minimize = chevron down, maximize = chevron up, close = X) -->
+  <g fill="#d7dde5">
+    <path transform="translate(188 49) scale(0.78) translate(-8 -8)"
+          d="M8 11.707l-6-6L2.707 5 8 10.293 13.293 5l.707.707-6 6z"/>
+    <path transform="translate(204 49) scale(0.78) translate(-8 -8)"
+          d="M8 4.293l-6 6 .707.707L8 5.707 13.293 11l.707-.707-6-6z"/>
+    <path transform="translate(220 49) scale(0.78) translate(-8 -8)"
+          d="M4 3.1523438L3.1523438 4 7.1523437 8 3.1523438 12 4 12.847656 8 8.8476563 12 12.847656 12.847656 12 8.8476563 8 12.847656 4 12 3.1523438 8 7.1523437Z"/>
+  </g>
+
+  <!-- exact Windows 10 panes, centered in the client area -->
+  <path fill="url(#pane)" transform="translate(84 99) scale(3.6667)"
+        d="M0 3.449L9.75 2.1v9.451H0m10.949-9.602L24 0v11.4H10.949M0 12.6h9.75v9.451L0 20.699M10.949 12.6H24V24l-12.9-1.801z"/>
+  </g>
+</svg>
+PROTON_ICON_SVG
+}
+
+# Icon used for --window-icon on every YAD dialog, so Proton's windows
+# carry the project icon instead of YAD's default. Resolution order:
+# user-installed icon, system-packaged icon, then write the embedded
+# copy to the user icon path; final fallback is the theme name.
+proton_gui_icon() {
+    local dest="$HOME/.local/share/icons/hicolor/scalable/apps/proton-script.svg"
+    if [ -f "$dest" ]; then
+        printf '%s' "$dest"
+        return 0
+    fi
+    if [ -f "/usr/share/icons/hicolor/scalable/apps/proton-script.svg" ]; then
+        printf '%s' "/usr/share/icons/hicolor/scalable/apps/proton-script.svg"
+        return 0
+    fi
+    if proton_write_embedded_icon "$dest" 2>/dev/null; then
+        printf '%s' "$dest"
+    else
+        printf '%s' "proton-script"
+    fi
+    return 0
+}
 
 # --- Prefix layout -----------------------------------------------------------
 # $PROTON_PREFIX is the Steam compatdata directory. The actual Windows C:
@@ -564,6 +646,9 @@ proton_apply_arg_name() {
         force_x11) MOD_FORCE_X11=1 ;;
         force_wayland) MOD_FORCE_WAYLAND=1 ;;
         use_steam) MOD_USE_STEAM=1 ;;
+        force_id)
+            case "$_val" in ''|*[!0-9]*) return 2 ;; esac
+            MOD_FORCE_ID="$_val" ;;
         protonfixes) RUN_VERB="waitforexitandrun" ;;
         plain_run) RUN_VERB="run" ;;
         fsr_on) MOD_FSR=1 ;;
@@ -591,6 +676,138 @@ proton_apply_arg_name() {
         *) return 1 ;;
     esac
     return 0
+}
+
+# Detect the Steam AppId for a game exe by matching folder names
+# against "installdir" in Steam library manifests
+# (steamapps/appmanifest_*.acf). Fast path: exe inside a library at
+# .../steamapps/common/<Game>/... Generalized path: the exe may live
+# anywhere (copied out of the library, installers, other drives) — all
+# registered Steam libraries from libraryfolders.vdf are searched for a
+# manifest whose installdir equals an ancestor folder name of the exe.
+# Prints the numeric AppId; returns non-zero when nothing matches.
+proton_detect_steam_appid() {
+    local exe_dir="${1:-}"
+    local exe_dir_real dir steamapps="" rel="" game_folder=""
+    local acf base appid installdir fallback="" game_lower inst_lower
+    [ -n "$exe_dir" ] || return 1
+    exe_dir_real="$(realpath -- "$exe_dir" 2>/dev/null || printf '%s' "$exe_dir")"
+
+    # Fast path: exe inside .../steamapps/common/<Game>/...
+    dir="$exe_dir_real"
+    while [ -n "$dir" ] && [ "$dir" != "/" ]; do
+        case "$dir" in
+            */steamapps) steamapps="$dir"; break ;;
+        esac
+        dir="$(dirname -- "$dir")"
+    done
+    if [ -n "$steamapps" ]; then
+        case "$exe_dir_real" in
+            "$steamapps"/common/*) rel="${exe_dir_real#"$steamapps"/common/}" ;;
+        esac
+    fi
+    if [ -n "$rel" ]; then
+        game_folder="${rel%%/*}"
+    fi
+    if [ -n "$game_folder" ]; then
+        game_lower="$(printf '%s' "$game_folder" | tr 'A-Z' 'a-z')"
+        for acf in "$steamapps"/appmanifest_*.acf; do
+            [ -f "$acf" ] || continue
+            base="$(basename -- "$acf")"
+            appid="${base#appmanifest_}"; appid="${appid%.acf}"
+            case "$appid" in ''|*[!0-9]*) continue ;; esac
+            installdir="$(sed -n 's/.*"installdir"[[:space:]]*"\([^"]*\)".*/\1/p' "$acf" 2>/dev/null | head -n 1)"
+            [ -n "$installdir" ] || continue
+            if [ "$installdir" = "$game_folder" ]; then
+                printf '%s' "$appid"
+                return 0
+            fi
+            if [ -z "$fallback" ]; then
+                inst_lower="$(printf '%s' "$installdir" | tr 'A-Z' 'a-z')"
+                [ "$inst_lower" = "$game_lower" ] && fallback="$appid"
+            fi
+        done
+        if [ -n "$fallback" ]; then
+            printf '%s' "$fallback"
+            return 0
+        fi
+    fi
+
+    # Generalized path: candidate folder names are the exe's ancestor
+    # directory names (closest first, stopping at $HOME).
+    local home_real="" _depth=0
+    home_real="$(realpath -m -- "$HOME" 2>/dev/null || printf '%s' "$HOME")"
+    local -a _cands=()
+    dir="$exe_dir_real"
+    while [ -n "$dir" ] && [ "$dir" != "/" ] && [ "$dir" != "$home_real" ] && [ "$_depth" -lt 8 ]; do
+        _cands+=("$(basename -- "$dir")")
+        dir="$(dirname -- "$dir")"
+        _depth=$((_depth + 1))
+    done
+    [ "${#_cands[@]}" -gt 0 ] || return 1
+
+    # Steam library steamapps dirs: every path registered in
+    # libraryfolders.vdf under the usual Steam roots, plus each root's
+    # own steamapps dir as a fallback.
+    local -a _libs=()
+    local _root _vdf _lp _ld _dup _x
+    for _root in "$HOME/.steam/steam" "$HOME/.local/share/Steam" "$HOME/.steam/root"; do
+        for _vdf in "$_root/steamapps/libraryfolders.vdf" "$_root/config/libraryfolders.vdf"; do
+            [ -f "$_vdf" ] || continue
+            while IFS= read -r _lp; do
+                [ -n "$_lp" ] || continue
+                case "$_lp" in
+                    */steamapps) _ld="$_lp" ;;
+                    *) _ld="$_lp/steamapps" ;;
+                esac
+                _dup=0
+                for _x in "${_libs[@]+"${_libs[@]}"}"; do [ "$_x" = "$_ld" ] && _dup=1; done
+                [ "$_dup" -eq 0 ] && _libs+=("$_ld")
+            done < <(sed -n 's/.*"path"[[:space:]]*"\([^"]*\)".*/\1/p' "$_vdf" 2>/dev/null)
+        done
+        _ld="$_root/steamapps"
+        _dup=0
+        for _x in "${_libs[@]+"${_libs[@]}"}"; do [ "$_x" = "$_ld" ] && _dup=1; done
+        [ "$_dup" -eq 0 ] && _libs+=("$_ld")
+    done
+    [ "${#_libs[@]}" -gt 0 ] || return 1
+
+    local _cand _lib _cand_lower
+    # Exact match, closest ancestor folder first.
+    for _cand in "${_cands[@]}"; do
+        for _lib in "${_libs[@]}"; do
+            for acf in "$_lib"/appmanifest_*.acf; do
+                [ -f "$acf" ] || continue
+                base="$(basename -- "$acf")"
+                appid="${base#appmanifest_}"; appid="${appid%.acf}"
+                case "$appid" in ''|*[!0-9]*) continue ;; esac
+                installdir="$(sed -n 's/.*"installdir"[[:space:]]*"\([^"]*\)".*/\1/p' "$acf" 2>/dev/null | head -n 1)"
+                [ "$installdir" = "$_cand" ] || continue
+                printf '%s' "$appid"
+                return 0
+            done
+        done
+    done
+    # Case-insensitive retry.
+    for _cand in "${_cands[@]}"; do
+        _cand_lower="$(printf '%s' "$_cand" | tr 'A-Z' 'a-z')"
+        for _lib in "${_libs[@]}"; do
+            for acf in "$_lib"/appmanifest_*.acf; do
+                [ -f "$acf" ] || continue
+                base="$(basename -- "$acf")"
+                appid="${base#appmanifest_}"; appid="${appid%.acf}"
+                case "$appid" in ''|*[!0-9]*) continue ;; esac
+                installdir="$(sed -n 's/.*"installdir"[[:space:]]*"\([^"]*\)".*/\1/p' "$acf" 2>/dev/null | head -n 1)"
+                [ -n "$installdir" ] || continue
+                inst_lower="$(printf '%s' "$installdir" | tr 'A-Z' 'a-z')"
+                if [ "$inst_lower" = "$_cand_lower" ]; then
+                    printf '%s' "$appid"
+                    return 0
+                fi
+            done
+        done
+    done
+    return 1
 }
 
 # Prepare RUN_VERB for a launch, shared by built-in tools and exe launches:
@@ -1257,7 +1474,7 @@ _proton() {
     COMPREPLY=()
     cur="${COMP_WORDS[COMP_CWORD]}"
     cmds="winecfg browser cmd control explorer notepad regedit uninstaller taskmgr winefile winver winetricks update download version list switch clean killall fix doctor make-desktop completion man config setup-kde manage install uninstall help"
-    args="controller no_steaminput nvidia_compatability amd_compatability nvidia_prime amd_prime mesa_fps dxvk_async_on dxvk_async_off dxvk_statecache_on dxvk_statecache_off dxvk_shadercache_off dxvk_fps dxvk_log_info dxvk_log_debug dxvk_fps_limit= dxvk_device= vkd3d_fps vkd3d_dxr vkd3d_nodxr vkd3d_dxr11 vkd3d_single_queue vkd3d_device= vkd3d_log_debug debug_proton_log no_esync no_fsync use_wined3d postprocess_vkb vkbasalt nvapi hide_nvidia_gpu driver_mesa_glthread driver_gl_threaded gamemode debug_fixme debug_xinput force_x11 force_wayland debug use_steam protonfixes plain_run fsr_on fsr_strength= no_ntsync no_d3d9 no_d3d10 no_d3d11 no_d3d12 no_midi_synth video_fix old_gl_string enable_winebth mangohud no_hdr force_hdr integer_scaling"
+    args="controller no_steaminput nvidia_compatability amd_compatability nvidia_prime amd_prime mesa_fps dxvk_async_on dxvk_async_off dxvk_statecache_on dxvk_statecache_off dxvk_shadercache_off dxvk_fps dxvk_log_info dxvk_log_debug dxvk_fps_limit= dxvk_device= vkd3d_fps vkd3d_dxr vkd3d_nodxr vkd3d_dxr11 vkd3d_single_queue vkd3d_device= vkd3d_log_debug debug_proton_log no_esync no_fsync use_wined3d postprocess_vkb vkbasalt nvapi hide_nvidia_gpu driver_mesa_glthread driver_gl_threaded gamemode debug_fixme debug_xinput force_x11 force_wayland debug use_steam force_id= protonfixes plain_run fsr_on fsr_strength= no_ntsync no_d3d9 no_d3d10 no_d3d11 no_d3d12 no_midi_synth video_fix old_gl_string enable_winebth mangohud no_hdr force_hdr integer_scaling"
     if [[ ${COMP_CWORD} -eq 1 ]]; then
         COMPREPLY=( $(compgen -W "$cmds" -- "$cur") )
     elif [[ "${COMP_WORDS[1]}" == "download" || "${COMP_WORDS[1]}" == "switch" ]]; then
@@ -2833,7 +3050,7 @@ proton_prompt_choice() {
     fi
     if command -v yad >/dev/null 2>&1; then
         # yad returns the exit code attached to the pressed button.
-        yad --question --title="Proton" --width=480 --text="$text" \
+        yad --window-icon="$(proton_gui_icon)" --question --title="Proton LW" --width=480 --text="$text" \
             --button="Yes!gtk-ok:0" --button="No!gtk-cancel:1" --button="Always ignore!gtk-dialog-warning:2" \
             >/dev/null 2>&1 || rc=$?
         case "$rc" in
@@ -5159,9 +5376,9 @@ proton_tui_frame() {
     printf '%s\033[H\033[2J' "$TS_BG"
     # Header bar (accent title on a full-width dark bar).
     proton_tui_at 1 1
-    printf '%s%*s%s' "$TS_PANEL$TS_BOLD$TS_ACCENT" "$TUI_COLS" " proton manage" "$TS_RESET"
+    printf '%s%*s%s' "$TS_PANEL$TS_BOLD$TS_ACCENT" "$TUI_COLS" " Proton LW" "$TS_RESET"
     proton_tui_at 1 1
-    printf '%s%s' "$TS_BOLD$TS_ACCENT" " proton manage"
+    printf '%s%s' "$TS_BOLD$TS_ACCENT" " Proton LW"
     printf '%s' "$TS_RESET"
     # Subtitle row.
     proton_tui_at 2 1
@@ -6702,7 +6919,7 @@ proton_manage_require() {
 
 # Show captured output in a scrollable text dialog.
 proton_manage_show_output() { # title logfile rc
-    yad --text-info --title="$1" --width=760 --height=460 --center \
+    yad --window-icon="$(proton_gui_icon)" --text-info --title="$1" --width=760 --height=460 --center \
         --button="OK:0" --text="Exit code: $3" < "$2" >/dev/null 2>&1
 }
 
@@ -6716,8 +6933,8 @@ proton_manage_run() { # title cmd...
     ( "$@" >"$log" 2>&1; echo $? >"$rcfile" ) &
     pid=$!
     { while kill -0 "$pid" 2>/dev/null; do echo "# $title..."; sleep 0.5; done; echo 100; } \
-      | yad --progress --pulsate --auto-close --no-cancel --center --width=520 \
-            --title="proton manage" --text="$title (this may take a while)" >/dev/null 2>&1
+      | yad --window-icon="$(proton_gui_icon)" --progress --pulsate --auto-close --no-cancel --center --width=520 \
+            --title="Proton LW" --text="$title (this may take a while)" >/dev/null 2>&1
     # Wait even if the progress window was closed early, so the command is
     # never orphaned and its exit code file is complete before reading it.
     wait "$pid" 2>/dev/null || true
@@ -6742,13 +6959,13 @@ proton_manage_capture() { # title cmd...
 }
 
 proton_manage_error() {
-    yad --error --title="proton manage" --center --width=420 \
+    yad --window-icon="$(proton_gui_icon)" --error --title="Proton LW" --center --width=420 \
         --text="$1" --button="OK:0" >/dev/null 2>&1
 }
 
 proton_manage_launch() {
     local out rc
-    out="$(yad --form --title="proton manage - Launch" --width=640 --center \
+    out="$(yad --window-icon="$(proton_gui_icon)" --form --title="Proton LW - Launch" --width=640 --center \
         --text="Choose an executable, tick launch options, add program arguments if needed." \
         --separator='|' \
         --field="Executable:FL" "" \
@@ -6849,7 +7066,7 @@ proton_manage_versions() {
     done
 
     local out rc
-    out="$(yad --list --title="proton manage - GE-Proton versions" --width=560 --height=360 --center \
+    out="$(yad --window-icon="$(proton_gui_icon)" --list --title="Proton LW - GE-Proton versions" --width=560 --height=360 --center \
         --text="Select a version, then Switch - or double-click a row to switch directly." \
         --column="Directory:TEXT" --column="Version:TEXT" --column="Active:TEXT" \
         "${rows[@]+"${rows[@]}"}" --separator="" --print-column=1 \
@@ -6864,7 +7081,7 @@ proton_manage_versions() {
             ;;
         4)
             local ver
-            ver="$(yad --entry --title="proton manage - Download version" --center --width=420 \
+            ver="$(yad --window-icon="$(proton_gui_icon)" --entry --title="Proton LW - Download version" --center --width=420 \
                 --text="GE-Proton version (11-1) or Valve Proton version (9.0-4-valve) to download:" \
                 --button="Cancel!gtk-cancel:1" --button="Download:0")" || return 0
             ver="${ver#GE-Proton}"; ver="${ver#ge-proton}"
@@ -6944,7 +7161,7 @@ proton_manage_config() {
     delay_opts_str="${delay_opts_str%!}"
 
     local out rc
-    out="$(yad --form --title="proton manage - Configuration" --width=680 --center \
+    out="$(yad --window-icon="$(proton_gui_icon)" --form --title="Proton LW - Configuration" --width=680 --center \
         --text="Settings are saved to $CONFIG_FILE (a backup is made first)." \
         --separator='|' \
         --field="PROTON_BIN" "$PROTON_BIN" \
@@ -6978,7 +7195,7 @@ proton_manage_config() {
         PROTON_MANAGE_MODE="$f_mode"
     fi
 
-    yad --info --title="proton manage" --center --width=440 \
+    yad --window-icon="$(proton_gui_icon)" --info --title="Proton LW" --center --width=440 \
         --text="Configuration saved to $CONFIG_FILE.\nIt applies to new proton runs." \
         --button="OK:0" >/dev/null 2>&1
     return 0
@@ -6986,7 +7203,7 @@ proton_manage_config() {
 
 proton_manage_tools() {
     local out rc
-    out="$(yad --list --title="proton manage - Prefix tools" --width=520 --height=380 --center \
+    out="$(yad --window-icon="$(proton_gui_icon)" --list --title="Proton LW - Prefix tools" --width=520 --height=380 --center \
         --text="Double-click a tool to launch it in the current prefix:" \
         --column="Tool:TEXT" --column="Description:TEXT" \
         winecfg     "Wine configuration" \
@@ -7010,7 +7227,7 @@ proton_manage_tools() {
         "$PROTON_SELF" winetricks gui || true
     elif [ "$out" = "fix" ]; then
         local _frc=0
-        yad --question --title="proton manage" --center --width=520 \
+        yad --window-icon="$(proton_gui_icon)" --question --title="Proton LW" --center --width=520 \
             --text="Reset the Windows folder in the shared prefix?\n\nThe current windows folder will be moved aside to a timestamped backup (nothing is deleted) and GE-Proton will recreate a fresh default Windows folder on the next launch. Installed programs elsewhere in the prefix are not affected." \
             --button="Cancel!gtk-cancel:1" --button="Reset Windows folder!gtk-delete:0" >/dev/null 2>&1 || _frc=$?
         if [ "$_frc" -eq 0 ]; then
@@ -7024,7 +7241,7 @@ proton_manage_tools() {
 
 proton_manage_kde() {
     local out rc
-    out="$(yad --list --title="proton manage - KDE and theme" --width=600 --height=400 --center \
+    out="$(yad --window-icon="$(proton_gui_icon)" --list --title="Proton LW - KDE and theme" --width=600 --height=400 --center \
         --text="Double-click an action to run it:" \
         --column="Action:TEXT" --column="Description:TEXT" \
         kde-apply-noask  "Associate .exe with proton (no run dialog)" \
@@ -7060,7 +7277,7 @@ proton_manage_kde() {
                 return 0
             fi
             local chosen src_rc
-            chosen="$(yad --list --title="proton manage - Choose scheme" --width=480 --height=360 --center \
+            chosen="$(yad --window-icon="$(proton_gui_icon)" --list --title="Proton LW - Choose scheme" --width=480 --height=360 --center \
                 --text="Double-click a scheme to apply it:" \
                 --column="Scheme:TEXT" \
                 "${srows[@]}" --separator="" --print-column=1 \
@@ -7087,7 +7304,7 @@ proton_manage_installed() {
         return 0
     fi
     local out rc=0 msg="" idx
-    out="$(yad --list --title="proton manage - Installed apps" --width=640 --height=380 --center \
+    out="$(yad --window-icon="$(proton_gui_icon)" --list --title="Proton LW - Installed apps" --width=640 --height=380 --center \
         --text="Double-click creates a launcher for the selected app, or sync everything (add/update/remove)." \
         --column="#:TEXT" --column="App:TEXT" --column="Executable:TEXT" \
         "${rows[@]}" --separator="" --print-column=1 \
@@ -7102,14 +7319,14 @@ proton_manage_installed() {
         4) msg="$(proton_desktop_sync "1" "" 2>&1)" ;;
         *) return 0 ;;
     esac
-    [ -n "$msg" ] && yad --info --title="proton manage" --center --width=560 \
+    [ -n "$msg" ] && yad --window-icon="$(proton_gui_icon)" --info --title="Proton LW" --center --width=560 \
         --text="$msg" --button="OK:0" >/dev/null 2>&1
     return 0
 }
 
 proton_manage_install() {
     local out rc=0
-    out="$(yad --list --title="proton manage - Install and sync" --width=640 --height=380 --center \
+    out="$(yad --window-icon="$(proton_gui_icon)" --list --title="Proton LW - Install and sync" --width=640 --height=380 --center \
         --text="Install/remove proton and toggle automatic sync:" \
         --column="Action:TEXT" --column="Description:TEXT" \
         reinstall     "Reinstall proton from ~/proton-install (syncs the embedded copy)" \
@@ -7138,7 +7355,7 @@ proton_manage_install() {
             proton_manage_run "Disconnecting folders" "$PROTON_SELF" setup-kde folders undo || true
             ;;
         remove)
-            yad --question --title="proton manage" --center --width=460 \
+            yad --window-icon="$(proton_gui_icon)" --question --title="Proton LW" --center --width=460 \
                 --text="Remove proton?\n\nThis removes the proton script and its KDE integration. Your settings, prefix, games and files stay in place." \
                 --button="Cancel!gtk-cancel:1" --button="Remove proton!gtk-delete:0" >/dev/null 2>&1
             if [ $? -eq 0 ]; then
@@ -7152,7 +7369,7 @@ proton_manage_install() {
 
 proton_manage_doctor() {
     local out rc
-    out="$(yad --list --title="proton manage - Doctor and maintenance" --width=560 --height=360 --center \
+    out="$(yad --window-icon="$(proton_gui_icon)" --list --title="Proton LW - Doctor and maintenance" --width=560 --height=360 --center \
         --text="Double-click an action to run it:" \
         --column="Action:TEXT" --column="Description:TEXT" \
         doctor       "Run environment sanity checks (shows report)" \
@@ -7168,7 +7385,7 @@ proton_manage_doctor() {
         clean)   proton_manage_run "Cleaning cache" "$PROTON_SELF" clean || true ;;
         info)    proton_manage_capture "Versions and settings" bash -c '"$1" version; echo; "$1" list; echo; "$1" config' _ "$PROTON_SELF" || true ;;
         killall)
-            yad --question --title="proton manage" --center --width=440 \
+            yad --window-icon="$(proton_gui_icon)" --question --title="Proton LW" --center --width=440 \
                 --text="Kill all Wine/Proton processes for this prefix?" \
                 --button="Cancel!gtk-cancel:1" --button="Kill them!gtk-dialog-error:0" >/dev/null 2>&1
             [ $? -eq 0 ] && proton_manage_capture "Killing prefix processes" "$PROTON_SELF" killall || true
@@ -7226,7 +7443,7 @@ proton_manage() {
     set +e
     local choice rc _mrc
     while :; do
-        choice="$(yad --list --title="proton manage" --width=560 --height=380 --center \
+        choice="$(yad --window-icon="$(proton_gui_icon)" --list --title="Proton LW" --width=560 --height=380 --center \
             --text="Double-click an area to open it:" \
             --column="Area:TEXT" --column="Description:TEXT" \
             launch   "Launch a program with options" \
@@ -7359,6 +7576,7 @@ proton_help() {
     echo -e "  ${GREEN}--env KEY=VALUE${RESET}            Set any environment variable for this launch (repeatable; wins over toggles/profiles)"
     echo -e "  ${GREEN}debug${RESET}                      Enable multiple debug layers (${YELLOW}PROTON_LOG=1, WINEDEBUG=+xinput,+hid${RESET})"
     echo -e "  ${GREEN}use_steam${RESET}                  Enable Steam client integration (${YELLOW}PROTON_DISABLE_LSTEAMCLIENT=0${RESET}, default is ${YELLOW}1${RESET})"
+    echo -e "  ${GREEN}force_id=NNNNN${RESET}           Force Steam AppId for game detection/fixes (${YELLOW}SteamAppId=NNNNN${RESET})"
     echo -e "  ${GREEN}protonfixes${RESET}                Launch with the waitforexitandrun verb so ProtonFixes apply (default)"
     echo -e "  ${GREEN}plain_run${RESET}                  Launch with the plain run verb instead (no ProtonFixes)"
     echo -e "  ${GREEN}--dry${RESET}                      Print the resolved command + env instead of launching"
@@ -7650,6 +7868,7 @@ MOD_FORCE_X11=0
 MOD_FORCE_WAYLAND=0
 MOD_DXVK_LOG_LEVEL=""
 MOD_USE_STEAM=0
+MOD_FORCE_ID=""
 MOD_DRYRUN=0
 MOD_DXVK_SHADERCACHE=""
 MOD_DXVK_FPS_LIMIT=""
@@ -7779,6 +7998,24 @@ set -- "${NEWARGS[@]+"${NEWARGS[@]}"}"
             fi
             proton_apply_arg_name "$_cli_name" "$_cli_val" || true
         done
+    fi
+
+    # Steam library detection: derive the game AppId from its
+    # steamapps manifest so ProtonFixes applies per-game fixes instead
+    # of UNKNOWN (0). Explicit SteamAppId/SteamGameId/UMU_ID (including
+    # profile env) already set win over detection.
+    if [ -z "${MOD_FORCE_ID:-}" ] && [ -z "${SteamAppId:-}" ] && [ -z "${SteamGameId:-}" ] && [ -z "${UMU_ID:-}" ]; then
+        if _detected_appid="$(proton_detect_steam_appid "$EXE_DIR")"; then
+            export SteamAppId="$_detected_appid"
+            echo -e "${BLUE}Detected:${RESET} Steam app $_detected_appid from library manifest" >&2
+        fi
+    fi
+
+    # --arg:force_id=NNNNN wins over detection (a later --env
+    # SteamAppId=... still overrides it, per --env precedence).
+    if [ -n "${MOD_FORCE_ID:-}" ]; then
+        export SteamAppId="$MOD_FORCE_ID"
+        echo -e "${BLUE}Forced:${RESET} Steam app $MOD_FORCE_ID (--arg:force_id)" >&2
     fi
 
     # Same launch preparation as the built-in tools: wineserver fallback

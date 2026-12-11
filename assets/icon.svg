@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Plasma window with Windows panes logo">
+  <defs>
+    <linearGradient id="pane" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#22d3ee"/>
+      <stop offset="1" stop-color="#2563eb"/>
+    </linearGradient>
+    <filter id="shadow" filterUnits="userSpaceOnUse" x="0" y="0" width="256" height="256">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
+    <!-- Breeze window shape: small radius on top corners, square bottom -->
+    <path id="winshape" d="M28 216V40Q28 34 34 34h188q6 0 6 6v176q0 6-6 6H34q-6 0-6-6z"/>
+    <clipPath id="winclip">
+      <path d="M28 216V40Q28 34 34 34h188q6 0 6 6v176q0 6-6 6H34q-6 0-6-6z"/>
+    </clipPath>
+  </defs>
+
+  <g transform="translate(128 128) scale(1.2) translate(-128 -128)">
+  <!-- drop shadow -->
+  <use href="#winshape" transform="translate(0 6)" fill="#000000" opacity="0.35" filter="url(#shadow)"/>
+
+  <!-- window frame / client area (Breeze Dark Window #202326) -->
+  <use href="#winshape" fill="#202326" stroke="#454b54" stroke-width="2" stroke-linejoin="round" clip-path="url(#winclip)"/>
+
+  <g clip-path="url(#winclip)">
+    <!-- Breeze Dark titlebar: Header BackgroundNormal 41,44,48 -->
+    <rect x="28" y="34" width="200" height="31" fill="#292c30"/>
+    <!-- active-window accent line (DecorationFocus 61,174,233) -->
+    <rect x="28" y="62" width="200" height="3" fill="#3daee9"/>
+  </g>
+
+  <!-- titlebar app icon: panes-only mark taken from the main logo -->
+  <path fill="url(#pane)" transform="translate(39 41) scale(0.625)"
+        d="M0 3.449L9.75 2.1v9.451H0m10.949-9.602L24 0v11.4H10.949M0 12.6h9.75v9.451L0 20.699M10.949 12.6H24V24l-12.9-1.801z"/>
+
+  <!-- window title -->
+  <text x="62" y="54" font-family="Noto Sans, sans-serif" font-size="12.5" font-weight="600" fill="#fcfcfc">Proton LW</text>
+  <!-- Breeze caption buttons: exact breeze-dark glyph paths
+       (minimize = chevron down, maximize = chevron up, close = X) -->
+  <g fill="#d7dde5">
+    <path transform="translate(188 49) scale(0.78) translate(-8 -8)"
+          d="M8 11.707l-6-6L2.707 5 8 10.293 13.293 5l.707.707-6 6z"/>
+    <path transform="translate(204 49) scale(0.78) translate(-8 -8)"
+          d="M8 4.293l-6 6 .707.707L8 5.707 13.293 11l.707-.707-6-6z"/>
+    <path transform="translate(220 49) scale(0.78) translate(-8 -8)"
+          d="M4 3.1523438L3.1523438 4 7.1523437 8 3.1523438 12 4 12.847656 8 8.8476563 12 12.847656 12.847656 12 8.8476563 8 12.847656 4 12 3.1523438 8 7.1523437Z"/>
+  </g>
+
+  <!-- exact Windows 10 panes, centered in the client area -->
+  <path fill="url(#pane)" transform="translate(84 99) scale(3.6667)"
+        d="M0 3.449L9.75 2.1v9.451H0m10.949-9.602L24 0v11.4H10.949M0 12.6h9.75v9.451L0 20.699M10.949 12.6H24V24l-12.9-1.801z"/>
+  </g>
+</svg>

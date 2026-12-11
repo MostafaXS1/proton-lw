@@ -1,9 +1,9 @@
-# proton-script
+# Proton LW
 
 **Run Windows games and programs like a native `.exe`, no launcher, no
 prefix juggling.**
 
-proton-script installs one small Bash runner (`proton`) around GE-Proton.
+Proton LW installs one small Bash runner (`proton`) around GE-Proton.
 After a one-time setup it stays out of your way: download an `.exe`,
 double-click it (or run it from the terminal), and it just runs, in one
 shared Windows environment that behaves like a normal part of your home
@@ -31,7 +31,7 @@ Enter through it works. It will ask where your Windows prefix should live
 `proton` script to `~/.local/bin`, and optionally download GE-Proton and
 set up desktop integration. Non-interactive runs (`./proton-install </dev/null`)
 take all defaults. Step 8 also creates a **“Proton settings”** shortcut
-on your Desktop and in the app menu (using the proton-script icon) that
+on your Desktop and in the app menu (using the Proton LW icon) that
 opens the management GUI.
 
 When YAD is available the installer uses graphical dialogs; otherwise it
@@ -72,11 +72,11 @@ shared prefix show up in your start menu automatically
 
 Launchers such as **Heroic**, **Lutris**, **Bottles** and **Steam** are
 excellent at managing *libraries*: store accounts, artwork, per-game
-runners and isolated prefixes per title. proton-script deliberately does
+runners and isolated prefixes per title. Proton LW deliberately does
 none of that. It is not a launcher at all, it is a *runner* for the
 executable you already have.
 
-| | proton-script | Heroic / Lutris / Bottles | Steam (as a launcher) |
+| | Proton LW | Heroic / Lutris / Bottles | Steam (as a launcher) |
 |---|---|---|---|
 | Main job | Run any `.exe`/`.msi` you downloaded | Manage a game library across stores/runners | Store, library and online play |
 | Prefixes | **One shared prefix** for everything | One prefix per game | One compatdata prefix per game |
@@ -87,7 +87,7 @@ executable you already have.
 | Windows (non-game) apps | First-class: any Windows program | Possible, but games are the focus | Games are the focus |
 
 If you want store integration, library sync or strict per-game isolation,
-use a launcher, they are very good at it. proton-script complements them:
+use a launcher, they are very good at it. Proton LW complements them:
 it handles the loose `.exe` in your Downloads folder, the installer from a
 friend, the old Windows utility, with zero library to maintain.
 
@@ -95,7 +95,7 @@ friend, the old Windows utility, with zero library to maintain.
 
 Make running Windows games and programs **as seamless as running an exe**:
 download it, double-click it, it installs, it shows up in your start menu,
-and you forget proton-script exists. Install once, configure once, in one
+and you forget Proton LW exists. Install once, configure once, in one
 shared Windows environment that feels like a normal part of your machine,
 not a collection of disposable per-game sandboxes managed through yet
 another application. Dead simple after setup, and stupid lightweight:

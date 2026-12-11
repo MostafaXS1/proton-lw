@@ -8,6 +8,7 @@ Source0:        proton
 Source1:        README.md
 Source2:        LICENSE
 Source3:        CHANGELOG.md
+Source4:        icon.svg
 
 # Runtime dependencies. yad is required for the graphical dialogs
 # (the runner itself falls back to a terminal UI without it, but the
@@ -37,12 +38,14 @@ install -D -m 0755 %{SOURCE0} %{buildroot}%{_bindir}/proton
 install -D -m 0644 %{SOURCE1} %{buildroot}%{_datadir}/doc/%{name}/README.md
 install -D -m 0644 %{SOURCE2} %{buildroot}%{_datadir}/doc/%{name}/LICENSE
 install -D -m 0644 %{SOURCE3} %{buildroot}%{_datadir}/doc/%{name}/CHANGELOG.md
+install -D -m 0644 %{SOURCE4} %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/proton-script.svg
 
 %files
 %{_bindir}/proton
 %{_datadir}/doc/%{name}/README.md
 %{_datadir}/doc/%{name}/LICENSE
 %{_datadir}/doc/%{name}/CHANGELOG.md
+%{_datadir}/icons/hicolor/scalable/apps/proton-script.svg
 
 %changelog
 * Fri Dec 11 2026 proton-script contributors <noreply@localhost> - 0.1.0-1

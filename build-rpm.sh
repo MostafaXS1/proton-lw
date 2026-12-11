@@ -19,7 +19,7 @@ bash -n bin/proton
 echo "==> RPM (proton-script-${VERSION}-1)"
 RPM_TOP="$ROOT/dist/rpmbuild"
 mkdir -p "$RPM_TOP"/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
-cp bin/proton README.md LICENSE CHANGELOG.md "$RPM_TOP/SOURCES/"
+cp bin/proton README.md LICENSE CHANGELOG.md assets/icon.svg "$RPM_TOP/SOURCES/"
 rpmbuild -bb --define "_topdir $RPM_TOP" packaging/proton-script.spec
 cp "$RPM_TOP"/RPMS/noarch/*.rpm dist/
 rm -rf "$RPM_TOP"
