@@ -386,7 +386,7 @@ set -euo pipefail
 PROTON_SELF="$(realpath -- "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s' "${BASH_SOURCE[0]}")"
 # Proton LW release identity (used by the background update check).
 PROTON_LW_VERSION="0.0.1"
-PROTON_LW_REPO="MostafaXS1/proton-script"
+PROTON_LW_REPO="MostafaXS1/proton-lw"
 
 # --- Color handling (honor NO_COLOR and non-TTY output) ----------------------
 # Done first so warnings during config loading can already use the colors.
