@@ -30,7 +30,9 @@ Enter through it works. It will ask where your Windows prefix should live
 (default: `~/windows-drive`, always under your home folder), install the
 `proton` script to `~/.local/bin`, and optionally download GE-Proton and
 set up desktop integration. Non-interactive runs (`./proton-install </dev/null`)
-take all defaults.
+take all defaults. Step 8 also creates a **“Proton settings”** shortcut
+on your Desktop and in the app menu (using the proton-script icon) that
+opens the management GUI.
 
 When YAD is available the installer uses graphical dialogs; otherwise it
 uses its built-in terminal UI. YAD is optional, the installer will say so

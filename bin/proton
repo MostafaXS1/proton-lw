@@ -634,12 +634,44 @@ proton_bundled_winetricks() {
 # --- Proton version management ----------------------------------------------
 
 proton_get_latest_tag() {
+    local flavor="${1:-ge}" repo="GloriousEggroll/proton-ge-custom"
+    [ "$flavor" = "valve" ] && repo="ValveSoftware/Proton"
     local response
-    response="$(curl -f -s -L "https://api.github.com/repos/GloriousEggroll/proton-ge-custom/releases/latest")" || {
+    response="$(curl -f -s -L "https://api.github.com/repos/${repo}/releases/latest")" || {
         echo -e "${RED}Error:${RESET} failed to reach GitHub API for latest release." >&2
         return 1
     }
     printf '%s\n' "$response" | grep -m1 '"tag_name"' | sed -E 's/.*"tag_name": *"([^"]+)".*/\1/'
+}
+
+# Parse a user version spec into: flavor<TAB>dirname<TAB>api-tag<TAB>version
+# GE is the default: "11-1", "GE-Proton11-1", "11-1-ge".
+# Valve's official Proton: append -valve after the version number, e.g.
+# "9.0-4-valve" (also accepts Proton9.0-4 / proton-9.0-4 forms).
+# Valve publishes no binary assets on GitHub (Steam CDN only), so Valve
+# builds are fetched from the Kron4ek community archive of Valve's
+# official source-tag builds (see proton_resolve_asset_url).
+proton_parse_version_spec() {
+    local v="${1:-}" flavor=ge
+    case "$v" in
+        *-valve) flavor=valve; v="${v%-valve}" ;;
+        *-ge)    flavor=ge;    v="${v%-ge}" ;;
+    esac
+    case "$v" in
+        GE-Proton*)   v="${v#GE-Proton}" ;;
+        ge-proton*)   v="${v#ge-proton}" ;;
+        Valve-Proton*) flavor=valve; v="${v#Valve-Proton}" ;;
+        Proton*)      flavor=valve; v="${v#Proton}" ;;
+        proton-*)     flavor=valve; v="${v#proton-}" ;;
+    esac
+    if [ "$flavor" = "valve" ]; then
+        [[ "$v" =~ ^[0-9]+\.[0-9]+-[0-9]+$ ]] || return 1
+        printf 'valve\tValve-Proton%s\tproton-%s\t%s\n' "$v" "$v" "$v"
+    else
+        [[ "$v" =~ ^[0-9]+-[0-9]+$ ]] || return 1
+        printf 'ge\tGE-Proton%s\tGE-Proton%s\t%s\n' "$v" "$v" "$v"
+    fi
+    return 0
 }
 
 # Resolve the correct release asset URL for a given tag.
@@ -648,7 +680,7 @@ proton_get_latest_tag() {
 # We ask the GitHub API for the real asset so both schemes work. Results are
 # cached briefly to stay under the anonymous GitHub API rate limit.
 proton_resolve_asset_url() {
-    local tag="$1"
+    local tag="$1" flavor="${2:-ge}"
     local cache="$PROTON_URL_CACHE_DIR/${tag}.url"
 
     if [ -f "$cache" ]; then
@@ -663,16 +695,30 @@ proton_resolve_asset_url() {
     fi
 
     local response
-    response="$(curl -fsSL "https://api.github.com/repos/GloriousEggroll/proton-ge-custom/releases/tags/${tag}")" || return 1
+    if [ "$flavor" = "valve" ]; then
+        # Valve publishes no GitHub binary assets; fetch the official
+        # build for this tag from the Kron4ek community archive, whose
+        # releases are grouped by major.minor (e.g. tag "9.0" holds
+        # proton-9.0-4.tar.xz).
+        local _ver="${tag#proton-}" _group="${tag#proton-}"; _group="${_group%-*}"
+        response="$(curl -fsSL "https://api.github.com/repos/Kron4ek/proton-archive/releases/tags/${_group}")" || return 1
+    else
+        response="$(curl -fsSL "https://api.github.com/repos/GloriousEggroll/proton-ge-custom/releases/tags/${tag}")" || return 1
+    fi
 
     local urls url
     urls="$(printf '%s\n' "$response" \
         | grep -oE '"browser_download_url": *"[^"]+"' \
         | sed -E 's/.*"(https[^"]+)".*/\1/')" || true
 
-    # Prefer the generic tarball or an explicit x86_64 build.
-    url="$(printf '%s\n' "$urls" | grep -E "/${tag}(-x86_64)?\.tar\.gz$" | head -n1)" || true
-    [ -n "$url" ] || url="$(printf '%s\n' "$urls" | grep -E 'x86_64\.tar\.gz$' | head -n1)" || true
+    url=""
+    if [ "$flavor" = "valve" ]; then
+        url="$(printf '%s\n' "$urls" | grep -E "/proton-${tag#proton-}\.tar\.xz$" | head -n1)" || true
+    else
+        # Prefer the generic tarball or an explicit x86_64 build.
+        url="$(printf '%s\n' "$urls" | grep -E "/${tag}(-x86_64)?\.tar\.gz$" | head -n1)" || true
+        [ -n "$url" ] || url="$(printf '%s\n' "$urls" | grep -E 'x86_64\.tar\.gz$' | head -n1)" || true
+    fi
 
     [ -n "$url" ] || return 1
 
@@ -685,7 +731,11 @@ proton_resolve_asset_url() {
 # Returns 0 on success or when no checksum is published; non-zero on mismatch.
 proton_verify_checksum() {
     local archive="$1" url="$2"
-    local sum_url="${url%.tar.gz}.sha512sum"
+    local sum_url
+    case "$url" in
+        *.tar.xz) sum_url="${url}.sha512sum" ;;
+        *)        sum_url="${url%.tar.gz}.sha512sum" ;;
+    esac
     local sum_file="$archive.sha512sum"
 
     if ! curl -fsSL -o "$sum_file" "$sum_url" 2>/dev/null; then
@@ -715,12 +765,18 @@ proton_verify_checksum() {
 proton_install_release() {
     local tag="$1"
     local target_dir="$2"
-    if [[ ! "$tag" =~ ^GE-Proton[0-9]+-[0-9]+$ ]]; then
+    local flavor="${3:-ge}"
+    if [ "$flavor" = "valve" ]; then
+        if [[ ! "$tag" =~ ^proton-[0-9]+\.[0-9]+-[0-9]+$ ]]; then
+            echo -e "${RED}Error:${RESET} invalid Valve Proton version tag '$tag'" >&2
+            return 1
+        fi
+    elif [[ ! "$tag" =~ ^GE-Proton[0-9]+-[0-9]+$ ]]; then
         echo -e "${RED}Error:${RESET} invalid GE-Proton version tag '$tag'" >&2
         return 1
     fi
     local url
-    url="$(proton_resolve_asset_url "$tag")" || {
+    url="$(proton_resolve_asset_url "$tag" "$flavor")" || {
         echo -e "${RED}Error:${RESET} could not find a release asset for $tag" >&2
         return 1
     }
@@ -754,7 +810,12 @@ proton_install_release() {
     echo -e "${BLUE}Extracting:${RESET} $archive"
     mkdir -p "$PROTON_TOOLS_DIR" || return 1
     TMP_EXTRACT="$(mktemp -d "$PROTON_TOOLS_DIR/.extract-XXXXXX")" || return 1
-    if ! tar -xzf "$archive" -C "$TMP_EXTRACT"; then
+    local _tarflag="-xf"
+    case "$archive" in
+        *.tar.xz)       _tarflag="-xJf" ;;
+        *.tar.gz|*.tgz) _tarflag="-xzf" ;;
+    esac
+    if ! tar "$_tarflag" "$archive" -C "$TMP_EXTRACT"; then
         echo -e "${RED}Error:${RESET} failed to extract $archive"
         return 1
     fi
@@ -804,12 +865,35 @@ proton_install_release() {
 
 # --- Listing / switching / cleaning -----------------------------------------
 
+# Human-readable label of the active Proton install, always carrying
+# its flavor suffix: e.g. GE-Proton11-1-ge or Valve-Proton9.0-4-valve.
+proton_flavor_label() {
+    local dir_name fver
+    dir_name="$(basename -- "$(realpath -- "$PROTON_DIR" 2>/dev/null || printf '%s' "$PROTON_DIR")")"
+    case "$dir_name" in
+        GE-Proton[0-9]*)
+            printf 'GE-Proton%s-ge' "${dir_name#GE-Proton}"
+            return 0
+            ;;
+        Valve-Proton*)
+            printf 'Valve-Proton%s-valve' "${dir_name#Valve-Proton}"
+            return 0
+            ;;
+    esac
+    fver="$(awk '{print $2}' "$PROTON_DIR/version" 2>/dev/null || true)"
+    [ -n "$fver" ] || fver="$(head -n 1 "$PROTON_DIR/version" 2>/dev/null || true)"
+    case "$fver" in
+        GE-Proton[0-9]*) printf '%s-ge' "$fver" ;;
+        Proton[0-9]*)    printf 'Valve-Proton%s-valve' "${fver#Proton}" ;;
+        [0-9]*.[0-9]*-*) printf 'Valve-Proton%s-valve' "$fver" ;;
+        [0-9]*-*)        printf 'GE-Proton%s-ge' "$fver" ;;
+        *)               printf '%s-ge' "${fver:-$dir_name}" ;;
+    esac
+    return 0
+}
+
 proton_active_version() {
-    if [ -f "$PROTON_DIR/version" ]; then
-        cat "$PROTON_DIR/version"
-    else
-        basename -- "$PROTON_DIR"
-    fi
+    proton_flavor_label
 }
 
 # Path of the "active version" pointer inside the tools dir.
@@ -840,7 +924,7 @@ proton_set_latest_link() {
 proton_repoint_configured_bin() {
     local want="$PROTON_TOOLS_DIR/GE-Proton-latest/proton"
     case "$PROTON_BIN" in
-        "$PROTON_TOOLS_DIR"/GE-Proton*/proton)
+        "$PROTON_TOOLS_DIR"/GE-Proton*/proton|"$PROTON_TOOLS_DIR"/Valve-Proton*/proton)
             [ "$PROTON_BIN" = "$want" ] && return 0
             local cfg_bin=""
             if [ -f "$CONFIG_FILE" ]; then
@@ -870,13 +954,14 @@ proton_preserve_latest_dir() {
     ver="$(awk '{print $2}' "$latest/version" 2>/dev/null || true)"
     dest=""
     case "$ver" in
-        GE-Proton[0-9]*)
-            cand="$PROTON_TOOLS_DIR/$ver"
-            if [ ! -e "$cand" ] && [ ! -L "$cand" ]; then
-                dest="$cand"
-            fi
-            ;;
+        GE-Proton[0-9]*)    cand="$PROTON_TOOLS_DIR/$ver" ;;
+        Proton[0-9]*)       cand="$PROTON_TOOLS_DIR/Valve-Proton${ver#Proton}" ;;
+        [0-9]*.[0-9]*-*)   cand="$PROTON_TOOLS_DIR/Valve-Proton$ver" ;;
+        *)                  cand="" ;;
     esac
+    if [ -n "$cand" ] && [ ! -e "$cand" ] && [ ! -L "$cand" ]; then
+        dest="$cand"
+    fi
     if [ -z "$dest" ]; then
         dest="$PROTON_TOOLS_DIR/.legacy-latest-$(date +%Y%m%d%H%M%S)-$$"
         n=2
@@ -896,13 +981,14 @@ proton_list() {
     echo -e "${BLUE}Installed GE-Proton versions${RESET} ($PROTON_TOOLS_DIR):"
     local active_real; active_real="$(realpath -- "$PROTON_DIR" 2>/dev/null || printf '%s' "$PROTON_DIR")"
     local found=0 d name ver mark d_real
-    for d in "$PROTON_TOOLS_DIR"/GE-Proton*/; do
+    for d in "$PROTON_TOOLS_DIR"/GE-Proton*/ "$PROTON_TOOLS_DIR"/Valve-Proton*/; do
         [ -d "$d" ] || continue
         name="$(basename -- "$d")"
         [ "$name" = "GE-Proton-latest" ] && continue
-        case "$name" in GE-Proton[0-9]*) ;; *) continue ;; esac
+        case "$name" in GE-Proton[0-9]*|Valve-Proton*) ;; *) continue ;; esac
         found=1
         ver="$(awk '{print $2}' "$d/version" 2>/dev/null || true)"
+        [ -n "$ver" ] || ver="$(head -n 1 "$d/version" 2>/dev/null || true)"
         d_real="$(realpath -- "$d" 2>/dev/null || printf '%s' "$d")"
         mark=""
         [ "$d_real" = "$active_real" ] && mark=" ${GREEN}(active)${RESET}"
@@ -924,15 +1010,10 @@ proton_list() {
 # GE-ProtonX-Y form. Rejects slashes, traversal, whitespace and anything
 # else that is not digits-digits (optionally GE-Proton-prefixed).
 proton_normalize_version_tag() {
-    local v="${1:-}"
-    case "$v" in
-        GE-Proton*) v="${v#GE-Proton}" ;;
-    esac
-    if [[ "$v" =~ ^[0-9]+-[0-9]+$ ]]; then
-        printf 'GE-Proton%s' "$v"
-        return 0
-    fi
-    return 1
+    local _spec _f1 _f2 _f3 _f4
+    _spec="$(proton_parse_version_spec "${1:-}")" || return 1
+    IFS="$(printf '\t')" read -r _f1 _f2 _f3 _f4 <<< "$_spec"
+    printf '%s' "$_f2"
 }
 
 # proton_activate_version <tag|version> - point GE-Proton-latest at an
@@ -940,11 +1021,11 @@ proton_normalize_version_tag() {
 proton_activate_version() {
     local tag="${1:-}"
     if [ -z "$tag" ]; then
-        echo -e "${RED}Error:${RESET} usage: proton switch xx-xx (e.g. proton switch 11-1)" >&2
+        echo -e "${RED}Error:${RESET} usage: proton switch xx-xx[-valve] (e.g. proton switch 11-1 or proton switch 9.0-4-valve)" >&2
         return 1
     fi
     if ! tag="$(proton_normalize_version_tag "$tag")"; then
-        echo -e "${RED}Error:${RESET} invalid version '${1:-}' (expected e.g. 11-1 or GE-Proton11-1)" >&2
+        echo -e "${RED}Error:${RESET} invalid version '${1:-}' (expected e.g. 11-1, GE-Proton11-1, or 9.0-4-valve)" >&2
         return 1
     fi
     local target="$PROTON_TOOLS_DIR/$tag"
@@ -1252,19 +1333,19 @@ Launch the corresponding Wine/Windows tool.
 Run GE-Proton's bundled winetricks (\fBgui\fR opens the GUI).
 .TP
 .B update
-Download and install the latest GE-Proton as its own versioned directory and point GE-Proton-latest at it (previous versions are kept; a failed update leaves the working installation untouched).
+Download and install the latest Proton as its own versioned directory and point GE-Proton-latest at it (previous versions are kept; a failed update leaves the working installation untouched). The default flavor is GE-Proton; pass \fB-valve\fR for Valve's official Proton, or an explicit version such as \fB9.0-4-valve\fR.
 .TP
 .B download \fIxx-xx\fR
-Install a specific GE-Proton release (e.g. \fB10-31\fR) as GE-Proton<version> without changing the active version (unless none is installed yet).
+Install a specific release without changing the active version (unless none is installed yet): GE-Proton by default, e.g. \fB10-31\fR, or Valve's official Proton with a \fB-valve\fR suffix after the version number, e.g. \fB9.0-4-valve\fR (also accepted separated: \fB9.0-4 -valve\fR). Valve publishes no binary assets on GitHub, so Valve builds are fetched from the Kron4ek community archive of Valve's official source-tag builds.
 .TP
 .B version
-Show the active GE-Proton version.
+Show the active Proton version including its flavor suffix (\fB-ge\fR or \fB-valve\fR).
 .TP
 .B list
 List installed GE-Proton versions and the active one.
 .TP
 .B switch \fIxx-xx\fR
-Point GE-Proton-latest at an already-installed version.
+Point GE-Proton-latest at an already-installed version (\fB-valve\fR suffix selects a Valve Proton version).
 .TP
 .B clean
 Remove cached archives and temporary extraction dirs.
@@ -4839,6 +4920,15 @@ proton_uninstall() {
     # created in the Linux folders since are preserved by the undo).
     proton_setup_kde_folders undo || true
     proton_restore_fix_dialog_patch || true
+    # 'Proton settings' shortcuts created by the installer (marker-owned)
+    local _settings_desktop _xdg_desktop
+    _xdg_desktop="$(proton_xdg_dir XDG_DESKTOP_DIR Desktop)"
+    for _settings_desktop in "$HOME/.local/share/applications/proton-settings.desktop" "$_xdg_desktop/Proton Settings.desktop"; do
+        if [ -f "$_settings_desktop" ] && grep -q '^X-Proton-Settings=true' "$_settings_desktop" 2>/dev/null; then
+            rm -f "$_settings_desktop"
+            echo -e "${GREEN}Removed:${RESET} $_settings_desktop"
+        fi
+    done
     rm -f "$PROTON_SELF"
     echo -e "${GREEN}Removed:${RESET} $PROTON_SELF"
     if [ "$purge" -eq 1 ]; then
@@ -4853,6 +4943,7 @@ proton_uninstall() {
     echo "  - Windows prefix and games: $PROTON_PREFIX (kept even with --purge; delete manually if unwanted)"
     echo "  - GE-Proton installation: $PROTON_DIR"
     echo "  - Installer: $HOME/proton-install (delete manually if unwanted)"
+    [ -f "$HOME/.local/share/icons/hicolor/scalable/apps/proton-script.svg" ] && echo "  - App icon: $HOME/.local/share/icons/hicolor/scalable/apps/proton-script.svg (kept for reuse)"
     if [ "$purge" -eq 1 ]; then
         echo "  - Settings/state under $HOME/.config/proton were removed (--purge)."
     else
@@ -5349,7 +5440,7 @@ proton_tui_load_versions() {
     for d in "$PROTON_TOOLS_DIR"/*/; do
         [ -d "$d" ] || continue
         name="$(basename -- "$d")"
-        case "$name" in GE-Proton*) ;; *) continue ;; esac
+        case "$name" in GE-Proton*|Valve-Proton*) ;; *) continue ;; esac
         ver="$(awk '{print $2}' "$d/version" 2>/dev/null || true)"
         d_real="$(realpath -- "$d" 2>/dev/null || printf '%s' "$d")"
         TUI_V_DIRS+=("$name")
@@ -6401,11 +6492,11 @@ proton_manage_tui_main() {
                     case "$_kind" in
                         version)
                             _text="${_text#GE-Proton}"; _text="${_text#ge-proton}"
-                            if [[ "$_text" =~ ^[0-9]+-[0-9]+$ ]]; then
+                            if proton_parse_version_spec "$_text" >/dev/null 2>&1; then
                                 proton_tui_run_capture "Downloading GE-Proton $_text" "$PROTON_SELF" download "$_text" || true
                                 TUI_V_LOADED=0
                             else
-                                proton_tui_popup_msg "Download version" "Invalid version '$_text'. Expected format like 11-1."
+                                proton_tui_popup_msg "Download version" "Invalid version '$_text'. Expected format like 11-1 (GE) or 9.0-4-valve (Valve)."
                             fi
                             ;;
                         confirm:killall)
@@ -6750,7 +6841,7 @@ proton_manage_versions() {
     for d in "$PROTON_TOOLS_DIR"/*/; do
         [ -d "$d" ] || continue
         name="$(basename -- "$d")"
-        case "$name" in GE-Proton*) ;; *) continue ;; esac
+        case "$name" in GE-Proton*|Valve-Proton*) ;; *) continue ;; esac
         ver="$(awk '{print $2}' "$d/version" 2>/dev/null || true)"
         d_real="$(realpath -- "$d" 2>/dev/null || printf '%s' "$d")"
         if [ "$d_real" = "$active_real" ]; then mark="active"; else mark=""; fi
@@ -6774,13 +6865,13 @@ proton_manage_versions() {
         4)
             local ver
             ver="$(yad --entry --title="proton manage - Download version" --center --width=420 \
-                --text="GE-Proton version to download (e.g. 11-1):" \
+                --text="GE-Proton version (11-1) or Valve Proton version (9.0-4-valve) to download:" \
                 --button="Cancel!gtk-cancel:1" --button="Download:0")" || return 0
             ver="${ver#GE-Proton}"; ver="${ver#ge-proton}"
-            if [[ "$ver" =~ ^[0-9]+-[0-9]+$ ]]; then
+            if proton_parse_version_spec "$ver" >/dev/null 2>&1; then
                 proton_manage_run "Downloading GE-Proton $ver" "$PROTON_SELF" download "$ver" || true
             else
-                proton_manage_error "Invalid version '$ver'. Expected format like 11-1."
+                proton_manage_error "Invalid version '$ver'. Expected format like 11-1 (GE) or 9.0-4-valve (Valve)."
             fi
             ;;
     esac
@@ -7199,11 +7290,11 @@ proton_help() {
     echo -e "  ${GREEN}proton winver${RESET}              Show Windows version"
     echo -e "  ${GREEN}proton help${RESET}                Show this help message"
     echo -e "  ${GREEN}proton winetricks${RESET}          Run winetricks (supports 'gui' and args)"
-    echo -e "  ${GREEN}proton update${RESET}              Download & install the latest GE-Proton into GE-Proton-latest"
-    echo -e "  ${GREEN}proton download xx-xx${RESET}      Download & install GE-Proton xx-xx as its own version (active unchanged)"
-    echo -e "  ${GREEN}proton version${RESET}             Show the active GE-Proton version"
+    echo -e "  ${GREEN}proton update${RESET}              Download & install the latest Proton (GE default; -valve for Valve)"
+    echo -e "  ${GREEN}proton download xx-xx[-valve]${RESET} Download a version (GE default; -valve = Valve Proton)"
+    echo -e "  ${GREEN}proton version${RESET}             Show the active Proton version (with -ge or -valve)"
     echo -e "  ${GREEN}proton list${RESET}                List installed GE-Proton versions (active marked)"
-    echo -e "  ${GREEN}proton switch xx-xx${RESET}        Point GE-Proton-latest at an installed version"
+    echo -e "  ${GREEN}proton switch xx-xx${RESET}        Point GE-Proton-latest at an installed version (-valve for Valve)"
     echo -e "  ${GREEN}proton clean${RESET}               Remove cached archives and temp extraction dirs"
     echo -e "  ${GREEN}proton killall [--all]${RESET}     Stop this prefix's Wine processes (SIGTERM first; --all = every Wine process, asks first)"
     echo -e "  ${GREEN}proton fix${RESET}                 Reset the prefix Windows folder to defaults (asks first; backup kept)"
@@ -7358,47 +7449,68 @@ case "${1:-}" in
         exec "$winetricks_bin" "$@"
         ;;
     update)
-        latest_tag="$(proton_get_latest_tag)"
-        if [ -z "$latest_tag" ]; then
-            echo -e "${RED}Error:${RESET} could not determine latest GE-Proton release."
-            exit 1
+        _flavor=ge; _spec_arg=""
+        for _a in "${@:2}"; do
+            case "$_a" in
+                -valve) _flavor=valve ;;
+                -ge)    _flavor=ge ;;
+                "")     ;;
+                *)      _spec_arg="$_a" ;;
+            esac
+        done
+        if [ -n "$_spec_arg" ]; then
+            if ! _spec="$(proton_parse_version_spec "$_spec_arg")"; then
+                echo -e "${RED}Error:${RESET} invalid version '${_spec_arg}' (expected e.g. 11-1 or 9.0-4-valve)"
+                exit 1
+            fi
+        else
+            _apitag="$(proton_get_latest_tag "$_flavor")"
+            if [ -z "$_apitag" ]; then
+                echo -e "${RED}Error:${RESET} could not determine latest ${_flavor} Proton release."
+                exit 1
+            fi
+            if ! _spec="$(proton_parse_version_spec "$_apitag")"; then
+                echo -e "${RED}Error:${RESET} unexpected latest release tag '${_apitag}'."
+                exit 1
+            fi
         fi
-        echo -e "${BLUE}Latest release:${RESET} $latest_tag"
+        IFS="$(printf '\t')" read -r _flavor _dirname _apitag _ver <<< "$_spec"
+        echo -e "${BLUE}Latest release:${RESET} $_apitag ($_flavor)"
         # Install as its own versioned directory, then point
         # GE-Proton-latest at it (the old installation stays intact
         # until the new one is verified and in place).
-        proton_install_release "$latest_tag" "$PROTON_TOOLS_DIR/$latest_tag" || exit 1
-        proton_activate_version "$latest_tag" || exit 1
+        proton_install_release "$_apitag" "$PROTON_TOOLS_DIR/$_dirname" "$_flavor" || exit 1
+        proton_activate_version "$_dirname" || exit 1
         exit 0
         ;;
     download)
         if [ -z "${2:-}" ]; then
-            echo -e "${RED}Error:${RESET} usage: proton download xx-xx (e.g. proton download 10-31)"
+            echo -e "${RED}Error:${RESET} usage: proton download xx-xx (GE, default) | xx.xx-xx-valve (Valve) — e.g. proton download 10-31 or proton download 9.0-4-valve"
             exit 1
         fi
         tag="${2}"
-        [[ "$tag" == GE-Proton* ]] || tag="GE-Proton$tag"
-        if [[ ! "$tag" =~ ^GE-Proton[0-9]+-[0-9]+$ ]]; then
-            echo -e "${RED}Error:${RESET} invalid version '${2}' (expected e.g. 11-1)"
+        if [ "${3:-}" = "-valve" ] || [ "${3:-}" = "-ge" ]; then
+            tag="${tag}${3}"
+        fi
+        if ! _spec="$(proton_parse_version_spec "$tag")"; then
+            echo -e "${RED}Error:${RESET} invalid version '${2}' (expected e.g. 11-1 for GE-Proton or 9.0-4-valve for Valve Proton)"
             exit 1
         fi
+        IFS="$(printf '\t')" read -r _flavor _dirname _apitag _ver <<< "$_spec"
         # Installs a separately named version; the active installation
         # is only changed when there is no usable one yet.
-        proton_install_release "$tag" "$PROTON_TOOLS_DIR/$tag" || exit 1
+        proton_install_release "$_apitag" "$PROTON_TOOLS_DIR/$_dirname" "$_flavor" || exit 1
         if [ ! -f "$(proton_latest_link_path)/proton" ]; then
-            proton_activate_version "$tag" || exit 1
+            proton_activate_version "$_dirname" || exit 1
         else
-            echo "Active installation unchanged. Switch any time with: proton switch ${tag#GE-Proton}"
+            _sw="$_ver"; [ "$_flavor" = "valve" ] && _sw="${_ver}-valve"
+            echo "Active installation unchanged. Switch any time with: proton switch ${_sw}"
         fi
         exit 0
         ;;
     version)
-        if [ -f "$PROTON_DIR/version" ]; then
-            cat "$PROTON_DIR/version"
-        else
-            echo -e "${YELLOW}Warning:${RESET} no version file found in $PROTON_DIR"
-            basename -- "$PROTON_DIR"
-        fi
+        proton_active_version
+        echo
         exit 0
         ;;
     list)
