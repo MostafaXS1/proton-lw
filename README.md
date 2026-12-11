@@ -1,16 +1,16 @@
 # proton-script
 
-**Run Windows games and programs like a native `.exe` — no launcher, no
+**Run Windows games and programs like a native `.exe`, no launcher, no
 prefix juggling.**
 
 proton-script installs one small Bash runner (`proton`) around GE-Proton.
 After a one-time setup it stays out of your way: download an `.exe`,
-double-click it (or run it from the terminal), and it just runs — in one
+double-click it (or run it from the terminal), and it just runs, in one
 shared Windows environment that behaves like a normal part of your home
 folder. Installed apps appear in your desktop's app menu like native apps.
 
 Dead simple after setup. Stupid lightweight: one Bash script, no daemon,
-no account, no library, no database — everything lives in plain files
+no account, no library, no database, everything lives in plain files
 under your home directory, and nothing ever needs root.
 
 > **Status:** first public pre-release (0.1.0). Tested primarily on
@@ -25,7 +25,7 @@ chmod +x proton-install
 ./proton-install
 ```
 
-The installer is interactive but every prompt has a safe default — pressing
+The installer is interactive but every prompt has a safe default, pressing
 Enter through it works. It will ask where your Windows prefix should live
 (default: `~/windows-drive`, always under your home folder), install the
 `proton` script to `~/.local/bin`, and optionally download GE-Proton and
@@ -33,7 +33,7 @@ set up desktop integration. Non-interactive runs (`./proton-install </dev/null`)
 take all defaults.
 
 When YAD is available the installer uses graphical dialogs; otherwise it
-uses its built-in terminal UI. YAD is optional — the installer will say so
+uses its built-in terminal UI. YAD is optional, the installer will say so
 and can show you the one-line package-manager command.
 
 ## Use
@@ -96,8 +96,8 @@ script and the embedded copy.
 
 Pre-built packages are in `dist/` (build artifacts, not committed):
 
-- `proton-script-0.1.0-1.fc44.noarch.rpm` — Fedora/RHEL family
-- `proton-script_0.1.0_all.deb` — Debian/Ubuntu family
+- `proton-script-0.1.0-1.fc44.noarch.rpm`, Fedora/RHEL family
+- `proton-script_0.1.0_all.deb`, Debian/Ubuntu family
 
 Both install the standalone runner as `/usr/bin/proton` and **require
 `yad`** (graphical dialogs; the runner still falls back to a terminal UI
@@ -107,7 +107,9 @@ and `file`. python3, MangoHud, vkBasalt and GameMode stay optional.
 Rebuild them from the committed packaging sources:
 
 ```sh
-./packaging/build-packages.sh   # needs rpmbuild + dpkg-deb
+./build-rpm.sh                  # RPM only (needs rpmbuild)
+./build-deb.sh                  # DEB only (needs dpkg-deb)
+./packaging/build-packages.sh   # both, via the two scripts above
 ```
 
 Repository layout: `proton-install` is the one-file installer (source of
@@ -117,4 +119,4 @@ Debian control file and the build script.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE).

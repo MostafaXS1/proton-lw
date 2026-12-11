@@ -893,8 +893,8 @@ proton_apply_arg_name() {
     case "$_name" in
         controller) MOD_CONTROLLER=1 ;;
         no_steaminput) MOD_NO_STEAMINPUT=1 ;;
-        nvidia_prime|nvidia_compatability) MOD_NVIDIA_COMPATABILITY=1 ;;
-        amd_prime|amd_compatability) MOD_AMD_COMPATABILITY=1 ;;
+        nvidia_compatability|nvidia_prime) MOD_NVIDIA_COMPATABILITY=1 ;;
+        amd_compatability|amd_prime) MOD_AMD_COMPATABILITY=1 ;;
         mesa_fps) MOD_MESA_FPS=1; MOD_MESA_VK_CONFIG="fps" ;;
         dxvk_async_on) MOD_DXVK_ASYNC=1 ;;
         dxvk_async_off) MOD_DXVK_ASYNC=0 ;;
@@ -1369,6 +1369,102 @@ proton_clean() {
     return 0
 }
 
+# proton fix [reset-windows] [--yes]
+# Reset the Windows folder inside the shared prefix: the existing
+# windows/ directory is moved aside to a timestamped backup and
+# GE-Proton recreates a fresh default Windows folder on the next launch.
+# Programs installed elsewhere in the prefix are untouched; custom files
+# inside windows/ (fonts, DLLs) are preserved in the backup. Confirmation
+# is required first (typed 'yes' interactively, or --yes).
+proton_fix() {
+    local action="reset-windows" yes=0 arg
+    for arg in "$@"; do
+        case "$arg" in
+            reset-windows|reset) action="reset-windows" ;;
+            --yes|-y) yes=1 ;;
+            "") ;;
+            *)
+                echo -e "${RED}Error:${RESET} usage: proton fix [reset-windows] [--yes]" >&2
+                return 1
+                ;;
+        esac
+    done
+    [ "$action" = "reset-windows" ] || return 1
+
+    local dc win_dir
+    dc="$(proton_drive_c_dir)"
+    win_dir="$dc/windows"
+
+    # Safety: the target must be the windows/ dir inside this prefix,
+    # and the prefix itself must not be a dangerously broad path.
+    local _pfx_real _win_real _home_real
+    _pfx_real="$(realpath -m -- "$PROTON_PREFIX" 2>/dev/null || printf '%s' "$PROTON_PREFIX")"
+    _win_real="$(realpath -m -- "$win_dir" 2>/dev/null || printf '%s' "$win_dir")"
+    _home_real="$(realpath -m -- "$HOME" 2>/dev/null || printf '%s' "$HOME")"
+    if [ "${_pfx_real}" = "/" ] || [ "${_pfx_real}" = "${_home_real}" ]; then
+        echo -e "${RED}Error:${RESET} refusing to reset with prefix '${PROTON_PREFIX}' (too broad)." >&2
+        return 1
+    fi
+    case "$_win_real" in
+        "${_pfx_real}"/*/windows) ;;
+        *)
+            echo -e "${RED}Error:${RESET} refusing to reset unexpected path '${_win_real}'." >&2
+            return 1
+            ;;
+    esac
+
+    if [ ! -d "$win_dir" ]; then
+        echo -e "${YELLOW}Note:${RESET} no Windows folder at $win_dir yet; GE-Proton will create it fresh on the next launch. Nothing to reset."
+        return 0
+    fi
+
+    if proton_wineserver_running_for_prefix; then
+        echo -e "${RED}Error:${RESET} Wine processes for this prefix are still running. Close them first (or run: proton killall), then retry." >&2
+        return 1
+    fi
+
+    local size
+    size="$(du -sh "$win_dir" 2>/dev/null | awk '{print $1}')"
+    echo -e "${YELLOW}Fix:${RESET} reset the Windows folder in the shared prefix"
+    echo "  Folder: $win_dir (${size:-unknown})"
+    echo "  The current folder will be moved aside to a timestamped backup"
+    echo "  (nothing is deleted), and GE-Proton will recreate a fresh default"
+    echo "  Windows folder on the next launch. Installed programs elsewhere"
+    echo "  in the prefix are not touched. Custom files inside windows/"
+    echo "  (extra fonts, DLLs) will only remain in the backup."
+
+    if [ "$yes" -ne 1 ]; then
+        if [ -t 0 ]; then
+            local reply=""
+            printf "Type 'yes' to reset the Windows folder: "
+            IFS= read -r reply || reply=""
+            if [ "$reply" != "yes" ]; then
+                echo "Cancelled; nothing was changed."
+                return 0
+            fi
+        else
+            echo -e "${RED}Error:${RESET} refusing to reset without confirmation in a non-interactive shell; rerun with: proton fix --yes" >&2
+            return 1
+        fi
+    fi
+
+    local backup n=2
+    backup="$win_dir.proton-backup-$(date +%Y%m%d%H%M%S)"
+    while [ -e "$backup" ]; do
+        backup="$win_dir.proton-backup-$(date +%Y%m%d%H%M%S)-$n"
+        n=$((n + 1))
+    done
+    if ! mv "$win_dir" "$backup"; then
+        echo -e "${RED}Error:${RESET} could not move $win_dir aside; nothing was changed." >&2
+        return 1
+    fi
+    echo -e "${GREEN}Done:${RESET} Windows folder reset."
+    echo "  Previous folder kept at: $backup"
+    echo "  A fresh Windows folder will be created by GE-Proton on the next launch."
+    echo "  To undo manually: move the backup back to $win_dir (while no Wine apps are running)."
+    return 0
+}
+
 # --- Doctor ------------------------------------------------------------------
 
 proton_doctor() {
@@ -1448,8 +1544,8 @@ _proton() {
     local cur prev cmds args
     COMPREPLY=()
     cur="${COMP_WORDS[COMP_CWORD]}"
-    cmds="winecfg browser cmd control explorer notepad regedit uninstaller taskmgr winefile winver winetricks update download version list switch clean killall doctor make-desktop completion man config setup-kde manage install uninstall help"
-    args="controller no_steaminput nvidia_prime amd_prime nvidia_compatability amd_compatability mesa_fps dxvk_async_on dxvk_async_off dxvk_statecache_on dxvk_statecache_off dxvk_shadercache_off dxvk_fps dxvk_log_info dxvk_log_debug dxvk_fps_limit= dxvk_device= vkd3d_fps vkd3d_dxr vkd3d_nodxr vkd3d_dxr11 vkd3d_single_queue vkd3d_device= vkd3d_log_debug debug_proton_log no_esync no_fsync use_wined3d postprocess_vkb vkbasalt nvapi hide_nvidia_gpu driver_mesa_glthread driver_gl_threaded gamemode debug_fixme debug_xinput force_x11 force_wayland debug use_steam protonfixes plain_run fsr_on fsr_strength= no_ntsync no_d3d9 no_d3d10 no_d3d11 no_d3d12 no_midi_synth video_fix old_gl_string enable_winebth mangohud no_hdr force_hdr integer_scaling"
+    cmds="winecfg browser cmd control explorer notepad regedit uninstaller taskmgr winefile winver winetricks update download version list switch clean killall fix doctor make-desktop completion man config setup-kde manage install uninstall help"
+    args="controller no_steaminput nvidia_compatability amd_compatability nvidia_prime amd_prime mesa_fps dxvk_async_on dxvk_async_off dxvk_statecache_on dxvk_statecache_off dxvk_shadercache_off dxvk_fps dxvk_log_info dxvk_log_debug dxvk_fps_limit= dxvk_device= vkd3d_fps vkd3d_dxr vkd3d_nodxr vkd3d_dxr11 vkd3d_single_queue vkd3d_device= vkd3d_log_debug debug_proton_log no_esync no_fsync use_wined3d postprocess_vkb vkbasalt nvapi hide_nvidia_gpu driver_mesa_glthread driver_gl_threaded gamemode debug_fixme debug_xinput force_x11 force_wayland debug use_steam protonfixes plain_run fsr_on fsr_strength= no_ntsync no_d3d9 no_d3d10 no_d3d11 no_d3d12 no_midi_synth video_fix old_gl_string enable_winebth mangohud no_hdr force_hdr integer_scaling"
     if [[ ${COMP_CWORD} -eq 1 ]]; then
         COMPREPLY=( $(compgen -W "$cmds" -- "$cur") )
     elif [[ "${COMP_WORDS[1]}" == "download" || "${COMP_WORDS[1]}" == "switch" ]]; then
@@ -1469,7 +1565,7 @@ EOF
 #compdef proton
 _proton_zsh() {
     local -a cmds
-    cmds=(winecfg browser cmd control explorer notepad regedit uninstaller taskmgr winefile winver winetricks update download version list switch clean killall doctor make-desktop completion man config setup-kde manage install uninstall help)
+    cmds=(winecfg browser cmd control explorer notepad regedit uninstaller taskmgr winefile winver winetricks update download version list switch clean killall fix doctor make-desktop completion man config setup-kde manage install uninstall help)
     if (( CURRENT == 2 )); then
         compadd $cmds
     else
@@ -1482,7 +1578,7 @@ EOF
         fish)
             cat <<'EOF'
 complete -c proton -f
-complete -c proton -n '__fish_use_subcommand' -a 'winecfg browser cmd control explorer notepad regedit uninstaller taskmgr winefile winver winetricks update download version list switch clean killall doctor make-desktop completion man config setup-kde manage install uninstall help'
+complete -c proton -n '__fish_use_subcommand' -a 'winecfg browser cmd control explorer notepad regedit uninstaller taskmgr winefile winver winetricks update download version list switch clean killall fix doctor make-desktop completion man config setup-kde manage install uninstall help'
 EOF
             ;;
         *)
@@ -1541,6 +1637,13 @@ Point GE-Proton-latest at an already-installed version.
 .TP
 .B clean
 Remove cached archives and temporary extraction dirs.
+.TP
+.B fix [\fBreset-windows\fR] [\fB--yes\fR]
+Reset the Windows folder inside the shared prefix: the current
+\fIwindows\fR folder is moved aside to a timestamped backup
+(nothing is deleted) and GE-Proton recreates a fresh default Windows
+folder on the next launch. Confirmation is required (type yes, or
+--yes non-interactively); refuses while Wine apps are running.
 .TP
 .B killall [\fB--all\fR [\fB--yes\fR]]
 Terminate wine/proton processes belonging to this prefix only (matched by their environment; graceful SIGTERM first). \fB--all\fR sweeps every Wine process of your user, other launchers included, and requires confirmation (or \fB--yes\fR when non-interactive).
@@ -5557,8 +5660,8 @@ TUI_L_LABELS=("Controller (SDL input)" "No SteamInput" "GameMode" "Use WineD3D i
 TUI_V_DIRS=(); TUI_V_VERS=(); TUI_V_ACT=()
 TUI_V_SEL=0; TUI_V_LOADED=0
 TUI_C_VALS=()
-TUI_T_KEYS=(winecfg explorer notepad regedit taskmgr cmd winefile control winver uninstaller browser winetricks)
-TUI_T_DESCS=("Wine configuration" "Windows Explorer" "Notepad" "Registry Editor" "Task Manager" "Command Prompt" "Wine File Manager" "Control Panel" "Windows Version" "Add/Remove Programs" "Internet Explorer" "Winetricks GUI")
+TUI_T_KEYS=(winecfg explorer notepad regedit taskmgr cmd winefile control winver uninstaller browser winetricks fix)
+TUI_T_DESCS=("Wine configuration" "Windows Explorer" "Notepad" "Registry Editor" "Task Manager" "Command Prompt" "Wine File Manager" "Control Panel" "Windows Version" "Add/Remove Programs" "Internet Explorer" "Winetricks GUI" "Reset Windows folder (fix)")
 TUI_T_SEL=0
 TUI_I_EXES=(); TUI_I_NAMES=(); TUI_I_SEL=0; TUI_I_LOADED=0
 TUI_K_MODE=0; TUI_K_SEL=0
@@ -6025,6 +6128,11 @@ proton_tui_draw_tools() {
 proton_tui_tools_launch() {
     local key="${TUI_T_KEYS[$TUI_T_SEL]:-}"
     [ -n "$key" ] || return 0
+    if [ "$key" = "fix" ]; then
+        TUI_PROMPT="Reset the Windows folder in $PROTON_PREFIX? Type y and press Enter: "
+        TUI_PROMPT_TEXT=""; TUI_PROMPT_KIND="confirm:fix"
+        return 0
+    fi
     if [ "$TUI_SET_TOOLS_BG" -eq 1 ]; then
         if [ "$key" = "winetricks" ]; then
             nohup "$PROTON_SELF" winetricks gui >/dev/null 2>&1 &
@@ -6675,6 +6783,12 @@ proton_manage_tui_main() {
                                     proton_tui_capture "Killing prefix processes" "$PROTON_SELF" killall || true ;;
                             esac
                             ;;
+                        confirm:fix)
+                            case "$_text" in
+                                y|Y|yes|YES)
+                                    proton_tui_capture "Resetting Windows folder" "$PROTON_SELF" fix --yes || true ;;
+                            esac
+                            ;;
                         confirm:update)
                             case "$_text" in
                                 y|Y|yes|YES)
@@ -7165,12 +7279,21 @@ proton_manage_tools() {
         uninstaller "Add/Remove Programs" \
         browser     "Internet Explorer" \
         winetricks  "Winetricks GUI" \
+        fix         "Reset Windows folder (fix)" \
         --separator="" --print-column=1 \
         --button="Back!gtk-go-back:1" --button="Launch!media-play:0")"
     rc=$?
     [ "$rc" -eq 0 ] && [ -n "$out" ] || return 0
     if [ "$out" = "winetricks" ]; then
         "$PROTON_SELF" winetricks gui || true
+    elif [ "$out" = "fix" ]; then
+        local _frc=0
+        yad --question --title="proton manage" --center --width=520 \
+            --text="Reset the Windows folder in the shared prefix?\n\nThe current windows folder will be moved aside to a timestamped backup (nothing is deleted) and GE-Proton will recreate a fresh default Windows folder on the next launch. Installed programs elsewhere in the prefix are not affected." \
+            --button="Cancel!gtk-cancel:1" --button="Reset Windows folder!gtk-delete:0" >/dev/null 2>&1 || _frc=$?
+        if [ "$_frc" -eq 0 ]; then
+            proton_manage_capture "Resetting Windows folder" "$PROTON_SELF" fix --yes || true
+        fi
     else
         "$PROTON_SELF" "$out" || true
     fi
@@ -7452,6 +7575,7 @@ proton_help() {
     echo -e "  ${GREEN}proton switch xx-xx${RESET}        Point GE-Proton-latest at an installed version"
     echo -e "  ${GREEN}proton clean${RESET}               Remove cached archives and temp extraction dirs"
     echo -e "  ${GREEN}proton killall [--all]${RESET}     Stop this prefix's Wine processes (SIGTERM first; --all = every Wine process, asks first)"
+    echo -e "  ${GREEN}proton fix${RESET}                 Reset the prefix Windows folder to defaults (asks first; backup kept)"
     echo -e "  ${GREEN}proton doctor${RESET}              Run environment sanity checks"
     echo -e "  ${GREEN}proton make-desktop file.exe${RESET} Create a .desktop launcher (with PNG icon); --installed syncs prefix apps"
     echo -e "  ${GREEN}proton completion [shell]${RESET}  Print shell completion (bash|zsh|fish)"
@@ -7465,8 +7589,8 @@ proton_help() {
     echo -e "${BLUE}ARGUMENTS${RESET}  (options go after the exe: proton app.exe --arg:flag1,flag2 [--dry])"
     echo -e "  ${GREEN}controller${RESET}                 Force SDL input backend (${YELLOW}PROTON_PREFER_SDL=1${RESET})"
     echo -e "  ${GREEN}no_steaminput${RESET}              Disable SteamInput (${YELLOW}PROTON_NO_STEAMINPUT=1${RESET})"
-    echo -e "  ${GREEN}nvidia_prime${RESET}             NVIDIA GPU offload (${YELLOW}__NV_PRIME_RENDER_OFFLOAD=1${RESET} etc.)"
-    echo -e "  ${GREEN}amd_prime${RESET}                AMD GPU selection (${YELLOW}DRI_PRIME=1${RESET})"
+    echo -e "  ${GREEN}nvidia_compatability${RESET}       Enable nvidia variables for older games, try without first (${YELLOW}too many to list${RESET}; alias: nvidia_prime)"
+    echo -e "  ${GREEN}amd_compatability${RESET}          Enable amd variables for older games, try without first (${YELLOW}too many to list${RESET}; alias: amd_prime)"
     echo -e "  ${GREEN}mesa_fps${RESET}                   Enable Mesa overlay (${YELLOW}VK_INSTANCE_LAYERS=VK_LAYER_MESA_overlay${RESET})"
     echo -e "  ${GREEN}dxvk_async_on${RESET}              Enable DXVK async, legacy patched builds only (${YELLOW}DXVK_ASYNC=1${RESET})"
     echo -e "  ${GREEN}dxvk_async_off${RESET}             Disable DXVK async, legacy (${YELLOW}DXVK_ASYNC=0${RESET})"
@@ -7715,6 +7839,10 @@ case "${1:-}" in
         ;;
     killall)
         proton_killall "${@:2}"
+        exit $?
+        ;;
+    fix)
+        proton_fix "${@:2}"
         exit $?
         ;;
     app)
