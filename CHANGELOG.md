@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.1.1
+
+- Added global **default launch args** (`PROTON_DEFAULT_ARGS`), editable in
+  the GUI and TUI Config sections and applied on every launch under
+  per-app profiles and CLI options.
+- Help layout polish (no banner, constant description columns) and YAD
+  windows now carry the Proton LW icon.
+
 ## 0.0.1 — first public pre-release
 
 The first public snapshot of proton-script: a single-file Bash installer

@@ -15,14 +15,14 @@ Dead simple after setup. Stupid lightweight: one Bash script, no daemon,
 no account, no library, no database, everything lives in plain files
 under your home directory, and nothing ever needs root.
 
-> **Status:** first public pre-release (0.0.1). Tested primarily on
+> **Status:** first public pre-release (0.0.1.1). Tested primarily on
 > KDE/Fedora-class systems; other desktops/distros should work (the
 > terminal UI needs only Bash), but please report what breaks.
 
 ## Install (one line)
 
 ```sh
-curl -fsSL https://github.com/MostafaXS1/proton-lw/releases/download/v0.0.1/proton-install -o proton-install && chmod +x proton-install && ./proton-install
+curl -fsSL https://github.com/MostafaXS1/proton-lw/releases/download/v0.0.1.1/proton-install -o proton-install && chmod +x proton-install && ./proton-install
 ```
 
 ## Highlights
@@ -162,8 +162,8 @@ script and the embedded copy.
 
 Pre-built packages are in `dist/` (build artifacts, not committed):
 
-- `proton-script-0.0.1-1.fc44.noarch.rpm`, Fedora/RHEL family
-- `proton-script_0.0.1_all.deb`, Debian/Ubuntu family
+- `proton-script-0.0.1.1-1.fc44.noarch.rpm`, Fedora/RHEL family
+- `proton-script_0.0.1.1_all.deb`, Debian/Ubuntu family
 
 Both install the standalone runner as `/usr/bin/proton` and **require
 `yad`** (graphical dialogs; the runner still falls back to a terminal UI
