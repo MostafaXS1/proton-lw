@@ -385,7 +385,7 @@ set -euo pipefail
 # --- Resolve our own path (used by make-desktop / completion / man) ----------
 PROTON_SELF="$(realpath -- "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s' "${BASH_SOURCE[0]}")"
 # Proton LW release identity (used by the background update check).
-PROTON_LW_VERSION="0.0.1"
+PROTON_LW_VERSION="0.0.1.1"
 PROTON_LW_REPO="MostafaXS1/proton-lw"
 
 # --- Color handling (honor NO_COLOR and non-TTY output) ----------------------
@@ -3349,6 +3349,7 @@ proton_config() {
     fi
     printf '  PROTON_AUTO_DESKTOP = %s (1 = auto-create .desktop launchers after installers)\n' "${PROTON_AUTO_DESKTOP:-1}"
     printf '  PROTON_MANAGE_MODE = %s (auto/gui = yad window)\n' "${PROTON_MANAGE_MODE:-auto}"
+    printf '  PROTON_DEFAULT_ARGS = %s (comma-separated launch args always applied; profile/CLI override)\n' "${PROTON_DEFAULT_ARGS:-}"
     printf '  PROTON_THEME_FONTS=%s PROTON_DOCTOR_NETWORK=%s PROTON_CONFIRM_DOWNLOAD=%s\n' "${PROTON_THEME_FONTS:-1}" "${PROTON_DOCTOR_NETWORK:-1}" "${PROTON_CONFIRM_DOWNLOAD:-0}"
     printf '  PROTON_SYNC_MIRROR=%s PROTON_TOOLS_BACKGROUND=%s\n' "${PROTON_SYNC_MIRROR:-0}" "${PROTON_TOOLS_BACKGROUND:-1}"
     echo -e "${BLUE}Auto-install (1 = prompt to install missing components):${RESET}"
@@ -5512,27 +5513,45 @@ proton_update_self() {
 # every failure path is silent and can never block or break the launch
 # that spawned it. Opt out with PROTON_NO_UPDATE_CHECK=1 or by creating
 # ~/.config/proton/update-check-disabled.
-proton_update_check_async() {
+# Claim the once-per-8-hours update-check slot. Runs synchronously in
+# the launching process (local file reads/write only — no network, no
+# dialog), so the attempt time is recorded at launch time even if the
+# detached checker is killed during its sleep/fetch, and rapid
+# consecutive launches cannot all pass the interval check before any
+# of them records it. Returns 0 when this launch owns the slot.
+proton_update_check_due() {
     local state_dir="$HOME/.config/proton"
     local last_file="$state_dir/update-last-check"
     local ignore_file="$state_dir/update-check-disabled"
-    [ -n "${PROTON_NO_UPDATE_CHECK:-}" ] && return 0
-    [ -f "$ignore_file" ] && return 0
-    command -v curl >/dev/null 2>&1 || return 0
-    mkdir -p "$state_dir" 2>/dev/null || return 0
+    [ -n "${PROTON_NO_UPDATE_CHECK:-}" ] && return 1
+    [ -f "$ignore_file" ] && return 1
+    command -v curl >/dev/null 2>&1 || return 1
+    mkdir -p "$state_dir" 2>/dev/null || return 1
     local now last=0 tmp
-    now="$(date +%s 2>/dev/null)" || return 0
-    case "$now" in ''|*[!0-9]*) return 0 ;; esac
+    now="$(date +%s 2>/dev/null)" || return 1
+    case "$now" in ''|*[!0-9]*) return 1 ;; esac
     if [ -f "$last_file" ]; then
         last="$(cat "$last_file" 2>/dev/null || echo 0)"
         case "$last" in ''|*[!0-9]*) last=0 ;; esac
     fi
-    [ $((now - last)) -lt 28800 ] && return 0
-    tmp="$(mktemp "$state_dir/.update-check.XXXXXX" 2>/dev/null)" || return 0
+    [ $((now - last)) -lt 28800 ] && return 1
+    tmp="$(mktemp "$state_dir/.update-check.XXXXXX" 2>/dev/null)" || return 1
     if ! { printf '%s\n' "$now" > "$tmp" && mv "$tmp" "$last_file"; }; then
         rm -f "$tmp"
-        return 0
+        return 1
     fi
+    return 0
+}
+
+# Background update check proper (detached, after the launch): fetches
+# the latest release tag and, only if a newer Proton LW exists, shows
+# the YAD dialog. The 8-hour slot was already claimed synchronously by
+# proton_update_check_due at launch time, so this runs at most once
+# per 8 hours no matter how often proton is launched in between.
+proton_update_check_async() {
+    local ignore_file="$HOME/.config/proton/update-check-disabled"
+    [ -n "${PROTON_NO_UPDATE_CHECK:-}" ] && return 0
+    [ -f "$ignore_file" ] && return 0
     command -v yad >/dev/null 2>&1 || return 0
     { [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; } || return 0
     local latest=""
@@ -5555,14 +5574,16 @@ proton_update_check_async() {
             : > "$ignore_file" 2>/dev/null || true
             ;;
         *)
-            : # ignore for 8 hours: attempt time already recorded above
+            : # ignore for 8 hours: slot already claimed at launch time
             ;;
     esac
     return 0
 }
 
-# Spawn the update check detached, shortly after a launch starts.
+# Claim the 8-hour slot now (synchronous, cheap), then spawn the
+# dialog check detached so it can never block or affect the launch.
 proton_maybe_update_check() {
+    proton_update_check_due || return 0
     ( sleep 3; proton_update_check_async ) >/dev/null 2>&1 &
     return 0
 }
@@ -6173,7 +6194,7 @@ proton_tui_init_data() {
     [ "${PROTON_AUTO_DESKTOP:-1}" = "0" ] && b_auto=0
     local _cur_mode="${PROTON_MANAGE_MODE:-auto}"
     [ "$_cur_mode" = "auto" ] && [ "${PROTON_MANAGE_TUI:-0}" = "1" ] && _cur_mode="tui"
-    TUI_C_VALS=("$PROTON_BIN" "$PROTON_PREFIX" "$PROTON_LOG_DIR" "$b_dxvk" "$b_vkd3d" "$b_nvapi" "$b_nowait" "${PROTONFIXES_DIALOG_DELAY:-3}" "$b_auto" "$_cur_mode")
+    TUI_C_VALS=("$PROTON_BIN" "$PROTON_PREFIX" "$PROTON_LOG_DIR" "$b_dxvk" "$b_vkd3d" "$b_nvapi" "$b_nowait" "${PROTONFIXES_DIALOG_DELAY:-3}" "$b_auto" "$_cur_mode" "${PROTON_DEFAULT_ARGS:-}")
     TUI_SET_TOOLS_BG=1; [ "${PROTON_TOOLS_BACKGROUND:-1}" = "0" ] && TUI_SET_TOOLS_BG=0
     TUI_SET_SYNC_MIRROR=0; [ "${PROTON_SYNC_MIRROR:-0}" = "1" ] && TUI_SET_SYNC_MIRROR=1
     TUI_SET_THEME_FONTS=1; [ "${PROTON_THEME_FONTS:-1}" = "0" ] && TUI_SET_THEME_FONTS=0
@@ -6501,6 +6522,7 @@ proton_tui_draw_config() {
     proton_tui_field "$y" "$x" "PROTON_BIN" "${TUI_C_VALS[0]}" "$TUI_EDIT_CUR" "$([ "$TUI_CFOCUS" -eq 0 ] && echo 1 || echo 0)" "cfg_bin"
     proton_tui_field $((y + 1)) "$x" "PROTON_PREFIX" "${TUI_C_VALS[1]}" "$TUI_EDIT_CUR" "$([ "$TUI_CFOCUS" -eq 1 ] && echo 1 || echo 0)" "cfg_prefix"
     proton_tui_field $((y + 2)) "$x" "PROTON_LOG_DIR" "${TUI_C_VALS[2]}" "$TUI_EDIT_CUR" "$([ "$TUI_CFOCUS" -eq 2 ] && echo 1 || echo 0)" "cfg_logdir"
+    proton_tui_field $((y + 3)) "$x" "Default args" "${TUI_C_VALS[10]}" "$TUI_EDIT_CUR" "$([ "$TUI_CFOCUS" -eq 10 ] && echo 1 || echo 0)" "cfg_defargs"
     proton_tui_checkbox $((y + 4)) "$x" "Prompt to install DXVK when missing" "${TUI_C_VALS[3]}" "$([ "$TUI_CFOCUS" -eq 3 ] && echo 1 || echo 0)" "cfg_dxvk"
     proton_tui_checkbox $((y + 5)) "$x" "Prompt to install VKD3D when missing" "${TUI_C_VALS[4]}" "$([ "$TUI_CFOCUS" -eq 4 ] && echo 1 || echo 0)" "cfg_vkd3d"
     proton_tui_checkbox $((y + 6)) "$x" "Prompt to install DXVK-NVAPI when missing" "${TUI_C_VALS[5]}" "$([ "$TUI_CFOCUS" -eq 5 ] && echo 1 || echo 0)" "cfg_nvapi"
@@ -6510,14 +6532,14 @@ proton_tui_draw_config() {
     printf ' %s(off / never / seconds) ' "$TS_DIM"
     proton_tui_checkbox $((y + 9)) "$x" "Auto-create .desktop launchers after installers" "${TUI_C_VALS[8]}" "$([ "$TUI_CFOCUS" -eq 8 ] && echo 1 || echo 0)" "cfg_autodesktop"
     proton_tui_field $((y + 10)) "$x" "Manage mode" "${TUI_C_VALS[9]}" "$TUI_EDIT_CUR" "$([ "$TUI_CFOCUS" -eq 9 ] && echo 1 || echo 0)" "cfg_mode"
-    proton_tui_button $((y + 11)) "$x" "Save" "$([ "$TUI_CFOCUS" -eq 10 ] && echo 1 || echo 0)" "save"
+    proton_tui_button $((y + 11)) "$x" "Save" "$([ "$TUI_CFOCUS" -eq 11 ] && echo 1 || echo 0)" "save"
     proton_tui_at $((y + 12)) "$x"
     printf '%sSaved to %s (backup kept). Applies to new proton runs.%s' "$TS_DIM" "$CONFIG_FILE" "$TS_RESET"
 }
 
 proton_tui_config_save() {
     local msg rc=0 tmp
-    msg="$(proton_config_apply_values "${TUI_C_VALS[0]}" "${TUI_C_VALS[1]}" "${TUI_C_VALS[2]}" "${TUI_C_VALS[3]}" "${TUI_C_VALS[4]}" "${TUI_C_VALS[5]}" "${TUI_C_VALS[6]}" "${TUI_C_VALS[7]}" "${TUI_C_VALS[8]}" 2>&1)" || rc=$?
+    msg="$(proton_config_apply_values "${TUI_C_VALS[0]}" "${TUI_C_VALS[1]}" "${TUI_C_VALS[2]}" "${TUI_C_VALS[3]}" "${TUI_C_VALS[4]}" "${TUI_C_VALS[5]}" "${TUI_C_VALS[6]}" "${TUI_C_VALS[7]}" "${TUI_C_VALS[8]}" "${TUI_C_VALS[10]:-}" 2>&1)" || rc=$?
     if [ "${TUI_C_VALS[9]:-auto}" = "auto" ]; then
         sed -i '/^PROTON_MANAGE_MODE=/d' "$CONFIG_FILE" 2>/dev/null || true
         PROTON_MANAGE_MODE=""
@@ -6532,7 +6554,7 @@ proton_tui_config_save() {
 }
 
 proton_tui_key_config() {
-    local last=10
+    local last=11
     case "$TUI_KEY" in
         UP|DOWN)
             if [ "$TUI_KEY" = "UP" ]; then
@@ -6546,6 +6568,7 @@ proton_tui_key_config() {
                 2) TUI_EDIT_CUR=${#TUI_C_VALS[2]} ;;
                 7) TUI_EDIT_CUR=${#TUI_C_VALS[7]} ;;
                 9) TUI_EDIT_CUR=${#TUI_C_VALS[9]} ;;
+                10) TUI_EDIT_CUR=${#TUI_C_VALS[10]} ;;
             esac
             ;;
         ENTER|' ')
@@ -6555,8 +6578,8 @@ proton_tui_key_config() {
                 5) TUI_C_VALS[5]=$((1 - ${TUI_C_VALS[5]})) ;;
                 6) TUI_C_VALS[6]=$((1 - ${TUI_C_VALS[6]})) ;;
                 8) TUI_C_VALS[8]=$((1 - ${TUI_C_VALS[8]})) ;;
-                10) proton_tui_config_save ;;
-                0|1|2|7|9) TUI_CFOCUS=$((TUI_CFOCUS + 1)) ;;
+                11) proton_tui_config_save ;;
+                0|1|2|7|9|10) TUI_CFOCUS=$((TUI_CFOCUS + 1)) ;;
             esac
             ;;
         LEFT|RIGHT|HOME|END|BACKSPACE|DELETE|CTRLU)
@@ -6566,6 +6589,7 @@ proton_tui_key_config() {
                 2) proton_tui_edit_key "${TUI_C_VALS[2]}"; TUI_C_VALS[2]="$TUI_EDITED" ;;
                 7) proton_tui_edit_key "${TUI_C_VALS[7]}"; TUI_C_VALS[7]="$TUI_EDITED" ;;
                 9) proton_tui_edit_key "${TUI_C_VALS[9]}"; TUI_C_VALS[9]="$TUI_EDITED" ;;
+                10) proton_tui_edit_key "${TUI_C_VALS[10]}"; TUI_C_VALS[10]="$TUI_EDITED" ;;
             esac
             ;;
         *)
@@ -6576,6 +6600,7 @@ proton_tui_key_config() {
                     2) proton_tui_edit_key "${TUI_C_VALS[2]}"; TUI_C_VALS[2]="$TUI_EDITED" ;;
                     7) proton_tui_edit_key "${TUI_C_VALS[7]}"; TUI_C_VALS[7]="$TUI_EDITED" ;;
                     9) proton_tui_edit_key "${TUI_C_VALS[9]}"; TUI_C_VALS[9]="$TUI_EDITED" ;;
+                10) proton_tui_edit_key "${TUI_C_VALS[10]}"; TUI_C_VALS[10]="$TUI_EDITED" ;;
                 esac
             fi
             ;;
@@ -6950,6 +6975,7 @@ proton_tui_mouse_field() { # $1=hit $2=x
                 cfg_logdir) TUI_CFOCUS=2; [ "$cur" -gt "${#TUI_C_VALS[2]}" ] && cur=${#TUI_C_VALS[2]}; TUI_EDIT_CUR="$cur" ;;
                 cfg_delay)  TUI_CFOCUS=7; [ "$cur" -gt "${#TUI_C_VALS[7]}" ] && cur=${#TUI_C_VALS[7]}; TUI_EDIT_CUR="$cur" ;;
                 cfg_mode)   TUI_CFOCUS=9; [ "$cur" -gt "${#TUI_C_VALS[9]}" ] && cur=${#TUI_C_VALS[9]}; TUI_EDIT_CUR="$cur" ;;
+                cfg_defargs) TUI_CFOCUS=10; [ "$cur" -gt "${#TUI_C_VALS[10]}" ] && cur=${#TUI_C_VALS[10]}; TUI_EDIT_CUR="$cur" ;;
             esac ;;
     esac
 }
@@ -7630,13 +7656,13 @@ proton_manage_versions() {
 # Write managed config keys (backing up first) and sync in-process values.
 # Args: bin prefix logdir dxvk vkd3d nvapi nowait delay autodesktop (0/1 flags)
 proton_config_apply_values() {
-    local f_bin="$1" f_prefix="$2" f_logdir="$3" f_dxvk="$4" f_vkd3d="$5" f_nvapi="$6" f_nowait="$7" f_delay="$8" f_autodesktop="$9"
+    local f_bin="$1" f_prefix="$2" f_logdir="$3" f_dxvk="$4" f_vkd3d="$5" f_nvapi="$6" f_nowait="$7" f_delay="$8" f_autodesktop="$9" f_defargs="${10:-}"
     local cfg="$CONFIG_FILE" tmp
     mkdir -p "$(dirname -- "$cfg")" || return 1
     [ -f "$cfg" ] && cp "$cfg" "$cfg.bak.$(date +%Y%m%d%H%M%S)"
     tmp="$(mktemp "$(dirname -- "$cfg")/.proton-config.XXXXXX")" || return 1
     if [ -f "$cfg" ]; then
-        awk -v keys="PROTON_BIN PROTON_PREFIX PROTON_LOG_DIR auto_install_dxvk auto_install_vkd3d auto_install_dxvk_nvapi PROTON_NO_WAIT_VERB PROTONFIXES_DIALOG_DELAY PROTON_AUTO_DESKTOP" '
+        awk -v keys="PROTON_BIN PROTON_PREFIX PROTON_LOG_DIR auto_install_dxvk auto_install_vkd3d auto_install_dxvk_nvapi PROTON_NO_WAIT_VERB PROTONFIXES_DIALOG_DELAY PROTON_AUTO_DESKTOP PROTON_DEFAULT_ARGS" '
             BEGIN { n = split(keys, a, " "); for (i = 1; i <= n; i++) drop[a[i]] = 1 }
             { k = $0; sub(/[[:space:]]*=.*/, "", k); gsub(/^[[:space:]]+|[[:space:]]+$/, "", k); if (!(k in drop)) print }
         ' "$cfg" > "$tmp"
@@ -7650,6 +7676,7 @@ proton_config_apply_values() {
     if [ "$f_nowait" = "1" ]; then echo "PROTON_NO_WAIT_VERB=1" >> "$tmp"; else echo "PROTON_NO_WAIT_VERB=0" >> "$tmp"; fi
     [ -n "$f_delay" ] && echo "PROTONFIXES_DIALOG_DELAY=$f_delay" >> "$tmp"
     if [ "$f_autodesktop" = "1" ]; then echo "PROTON_AUTO_DESKTOP=1" >> "$tmp"; else echo "PROTON_AUTO_DESKTOP=0" >> "$tmp"; fi
+    [ -n "$f_defargs" ] && echo "PROTON_DEFAULT_ARGS=$f_defargs" >> "$tmp"
     mv "$tmp" "$cfg"
     [ -n "$f_bin" ]    && PROTON_BIN="$f_bin"
     [ -n "$f_prefix" ] && PROTON_PREFIX="$f_prefix"
@@ -7660,6 +7687,7 @@ proton_config_apply_values() {
     if [ "$f_nowait" = "1" ]; then PROTON_NO_WAIT_VERB=1; RUN_VERB="run"; else PROTON_NO_WAIT_VERB=0; RUN_VERB="waitforexitandrun"; fi
     [ -n "$f_delay" ] && PROTONFIXES_DIALOG_DELAY="$f_delay"
     PROTON_AUTO_DESKTOP="$f_autodesktop"
+    PROTON_DEFAULT_ARGS="$f_defargs"
     echo "Saved: $cfg"
     return 0
 }
@@ -7706,19 +7734,20 @@ proton_manage_config() {
         --field="ProtonFixes dialog delay":CB "$delay_opts_str" \
         --field="Auto-create .desktop launchers after installers":CHK "$b_autodesktop" \
         --field="Manage window mode":CB "$mode_opts" \
+        --field="Default launch args (always run)   e.g. controller,fsr_on" "${PROTON_DEFAULT_ARGS:-}" \
         --button="Back!gtk-go-back:1" --button="Save!document-save:0")"
     rc=$?
     [ "$rc" -eq 0 ] || return 0
 
-    local f_bin f_prefix f_logdir f_dxvk f_vkd3d f_nvapi f_nowait f_delay f_autodesktop f_mode
-    IFS='|' read -r f_bin f_prefix f_logdir f_dxvk f_vkd3d f_nvapi f_nowait f_delay f_autodesktop f_mode <<< "$out"
+    local f_bin f_prefix f_logdir f_dxvk f_vkd3d f_nvapi f_nowait f_delay f_autodesktop f_mode f_defargs
+    IFS='|' read -r f_bin f_prefix f_logdir f_dxvk f_vkd3d f_nvapi f_nowait f_delay f_autodesktop f_mode f_defargs <<< "$out"
     local m_dxvk=0 m_vkd3d=0 m_nvapi=0 m_nowait=0 m_autodesktop=0
     [ "$f_dxvk" = "TRUE" ] && m_dxvk=1
     [ "$f_vkd3d" = "TRUE" ] && m_vkd3d=1
     [ "$f_nvapi" = "TRUE" ] && m_nvapi=1
     [ "$f_nowait" = "TRUE" ] && m_nowait=1
     [ "$f_autodesktop" = "TRUE" ] && m_autodesktop=1
-    proton_config_apply_values "$f_bin" "$f_prefix" "$f_logdir" "$m_dxvk" "$m_vkd3d" "$m_nvapi" "$m_nowait" "$f_delay" "$m_autodesktop" >/dev/null
+    proton_config_apply_values "$f_bin" "$f_prefix" "$f_logdir" "$m_dxvk" "$m_vkd3d" "$m_nvapi" "$m_nowait" "$f_delay" "$m_autodesktop" "$f_defargs" >/dev/null
     if [ "$f_mode" = "auto" ]; then
         sed -i '/^PROTON_MANAGE_MODE=/d' "$CONFIG_FILE" 2>/dev/null || true
         PROTON_MANAGE_MODE=""
@@ -8515,6 +8544,20 @@ set -- "${NEWARGS[@]+"${NEWARGS[@]}"}"
     cd "$EXE_DIR"
 
     setup_proton_env
+
+    # Global default launch args (PROTON_DEFAULT_ARGS from config/env):
+    # applied first, under the per-app profile and explicit CLI --arg.
+    if [ -n "${PROTON_DEFAULT_ARGS:-}" ]; then
+        _save_ifs="$IFS"
+        IFS=',' read -r -a _defargs <<< "$PROTON_DEFAULT_ARGS"
+        IFS="$_save_ifs"
+        for _da in "${_defargs[@]}"; do
+            _da="$(printf '%s' "$_da" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            [ -n "$_da" ] || continue
+            if [[ "$_da" == *=* ]]; then _daname="${_da%%=*}"; _daval="${_da#*=}"; else _daname="$_da"; _daval=""; fi
+            proton_apply_arg_name "$_daname" "$_daval" || echo -e "${YELLOW}Warning:${RESET} ignoring unknown default arg '$_da' (PROTON_DEFAULT_ARGS)" >&2
+        done
+    fi
 
     # Per-app profile for this executable (shared prefix; env + PROTON_ARGS).
     # Profile settings are defaults only: explicit CLI --arg options are
