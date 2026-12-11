@@ -22,7 +22,7 @@ under your home directory, and nothing ever needs root.
 ## Install (one line)
 
 ```sh
-curl -fsSL https://github.com/MostafaXS1/proton-script/releases/latest/download/proton-install -o proton-install && chmod +x proton-install && ./proton-install
+curl -fsSL https://github.com/MostafaXS1/proton-script/releases/download/v0.0.1/proton-install -o proton-install && chmod +x proton-install && ./proton-install
 ```
 
 ## Highlights

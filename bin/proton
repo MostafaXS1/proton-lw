@@ -5069,7 +5069,8 @@ proton_set_config_key() {
 # Latest Proton LW release version (tag without leading v), or failure.
 proton_lw_latest_version() {
     local response tag
-    response="$(curl -fsSL --max-time 15 "https://api.github.com/repos/${PROTON_LW_REPO}/releases/latest" 2>/dev/null)" || return 1
+    # List endpoint (not /latest) so prereleases are seen too.
+    response="$(curl -fsSL --max-time 15 "https://api.github.com/repos/${PROTON_LW_REPO}/releases?per_page=1" 2>/dev/null)" || return 1
     tag="$(printf '%s\n' "$response" | grep -m1 '"tag_name"' | sed -E 's/.*"tag_name": *"v?([^"]+)".*/\1/')"
     [ -n "$tag" ] || return 1
     printf '%s' "$tag"
@@ -5097,7 +5098,7 @@ proton_update_self() {
         return 1
     fi
     tmp="$(mktemp "$dir/.proton-lw-update.XXXXXX")" || return 1
-    if ! curl -fL --max-time 180 -o "$tmp" "https://github.com/${PROTON_LW_REPO}/releases/latest/download/proton-install"; then
+    if ! curl -fL --max-time 180 -o "$tmp" "https://github.com/${PROTON_LW_REPO}/releases/download/v${version}/proton-install"; then
         rm -f "$tmp"
         echo -e "${RED}Error:${RESET} failed to download the latest Proton LW installer." >&2
         return 1
