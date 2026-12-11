@@ -1,0 +1,97 @@
+# proton-script
+
+**Run Windows games and programs like a native `.exe` — no launcher, no
+prefix juggling.**
+
+proton-script installs one small Bash runner (`proton`) around GE-Proton.
+After a one-time setup it stays out of your way: download an `.exe`,
+double-click it (or run it from the terminal), and it just runs — in one
+shared Windows environment that behaves like a normal part of your home
+folder. Installed apps appear in your desktop's app menu like native apps.
+
+Dead simple after setup. Stupid lightweight: one Bash script, no daemon,
+no account, no library, no database — everything lives in plain files
+under your home directory, and nothing ever needs root.
+
+> **Status:** first public pre-release (0.1.0). Tested primarily on
+> KDE/Fedora-class systems; other desktops/distros should work (the
+> terminal UI needs only Bash), but please report what breaks.
+
+## Install
+
+```sh
+# download proton-install from the latest release, then:
+chmod +x proton-install
+./proton-install
+```
+
+The installer is interactive but every prompt has a safe default — pressing
+Enter through it works. It will ask where your Windows prefix should live
+(default: `~/windows-drive`, always under your home folder), install the
+`proton` script to `~/.local/bin`, and optionally download GE-Proton and
+set up desktop integration. Non-interactive runs (`./proton-install </dev/null`)
+take all defaults.
+
+When YAD is available the installer uses graphical dialogs; otherwise it
+uses its built-in terminal UI. YAD is optional — the installer will say so
+and can show you the one-line package-manager command.
+
+## Use
+
+```sh
+proton /path/to/game.exe                 # run it
+proton ~/Downloads/setup.exe             # installers sync shortcuts afterwards
+proton app /path/to/game.exe             # alias form
+proton /path/to/game.exe --arg:controller,dxvk_fps
+proton /path/to/game.exe --env DXVK_HUD=fps --env WINE_FULLSCREEN_FSR=1
+proton manage                            # GUI/TUI management window
+proton help                              # full option list
+```
+
+Double-clicking `.exe`/`.msi` files in your file manager can run them via
+Proton too (`proton setup-kde apply`), and Windows apps installed into the
+shared prefix show up in your start menu automatically
+(`proton setup-kde sync-shortcuts`).
+
+## Design
+
+- **One shared prefix** (`~/windows-drive` by default): a single persistent
+  Windows environment. No per-app prefixes, no launchers-within-launchers.
+- **Per-app profiles, not prefixes:** `proton profile edit /path/to/app.exe`
+  stores per-app env/flags in `~/.config/proton/apps/`.
+- **Optional things stay optional:** YAD, MangoHud, vkBasalt, GameMode,
+  python3 (faster `.lnk` parsing), and KDE tools are detected if present
+  and never required. Core needs are Bash + coreutils.
+- **Reversible everything:** KDE associations, folder links, themes and
+  synced shortcuts all have `undo` paths that preserve your later changes.
+- **No sudo, ever.** The installer and runner operate only under `$HOME`.
+
+## Updating / removing
+
+```sh
+proton update          # latest GE-Proton (previous versions are kept)
+proton list            # installed GE-Proton versions
+proton switch 11-1     # activate an older version
+proton uninstall       # remove Proton's integration (keeps prefix/games)
+proton uninstall --purge   # also remove Proton's settings/state
+```
+
+## Requirements
+
+- Linux with Bash (the runner is a single Bash script).
+- Internet + `curl` only when downloading GE-Proton.
+- Optional: `yad` (dialogs), `python3` (shortcut parsing), KDE Plasma
+  tools (file-manager integration), MangoHud/vkBasalt/GameMode (if you
+  want those extras).
+
+## Development
+
+Everything lives in the single `proton-install` file: the installer, and
+the complete `proton` runner embedded inside it (between the
+`BEGIN/END EMBEDDED PROTON SCRIPT` markers). Edit there, run the installer
+again to apply. `proton doctor` checks for drift between the installed
+script and the embedded copy.
+
+## License
+
+MIT — see [LICENSE](LICENSE).

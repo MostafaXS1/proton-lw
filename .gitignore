@@ -1,0 +1,4 @@
+# Local backups/state created beside real installs (never commit test homes)
+*.bak
+*.bak.*
+.proton-*
