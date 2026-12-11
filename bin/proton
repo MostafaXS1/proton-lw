@@ -7,6 +7,9 @@ set -euo pipefail
 
 # --- Resolve our own path (used by make-desktop / completion / man) ----------
 PROTON_SELF="$(realpath -- "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s' "${BASH_SOURCE[0]}")"
+# Proton LW release identity (used by the background update check).
+PROTON_LW_VERSION="0.0.1"
+PROTON_LW_REPO="MostafaXS1/proton-script"
 
 # --- Color handling (honor NO_COLOR and non-TTY output) ----------------------
 # Done first so warnings during config loading can already use the colors.
@@ -98,12 +101,8 @@ proton_write_embedded_icon() {
     <rect x="28" y="62" width="200" height="3" fill="#3daee9"/>
   </g>
 
-  <!-- titlebar app icon: panes-only mark taken from the main logo -->
-  <path fill="url(#pane)" transform="translate(39 41) scale(0.625)"
-        d="M0 3.449L9.75 2.1v9.451H0m10.949-9.602L24 0v11.4H10.949M0 12.6h9.75v9.451L0 20.699M10.949 12.6H24V24l-12.9-1.801z"/>
-
   <!-- window title -->
-  <text x="62" y="54" font-family="Noto Sans, sans-serif" font-size="12.5" font-weight="600" fill="#fcfcfc">Proton LW</text>
+  <text x="42" y="54" font-family="Noto Sans, sans-serif" font-size="12.5" font-weight="600" fill="#fcfcfc">Proton LW</text>
   <!-- Breeze caption buttons: exact breeze-dark glyph paths
        (minimize = chevron down, maximize = chevron up, close = X) -->
   <g fill="#d7dde5">
@@ -1582,7 +1581,7 @@ Launch the corresponding Wine/Windows tool.
 Run GE-Proton's bundled winetricks (\fBgui\fR opens the GUI).
 .TP
 .B update
-Download and install the latest Proton as its own versioned directory and point GE-Proton-latest at it (previous versions are kept; a failed update leaves the working installation untouched). The default flavor is GE-Proton; pass \fB-valve\fR for Valve's official Proton, or an explicit version such as \fB9.0-4-valve\fR.
+Update Proton LW itself from the latest GitHub release (bare \fBproton update\fR or \fBupdate self\fR; the version is checked in the background at most once every 8 hours after launches, unless disabled). With a Proton flavor argument instead, download and install the latest GE-Proton (\fBupdate ge\fR, the default flavor) or Valve Proton (\fBupdate -valve\fR) as its own versioned directory and point GE-Proton-latest at it; previous versions are kept and a failed update leaves the working installation untouched.
 .TP
 .B download \fIxx-xx\fR
 Install a specific release without changing the active version (unless none is installed yet): GE-Proton by default, e.g. \fB10-31\fR, or Valve's official Proton with a \fB-valve\fR suffix after the version number, e.g. \fB9.0-4-valve\fR (also accepted separated: \fB9.0-4 -valve\fR). Valve publishes no binary assets on GitHub, so Valve builds are fetched from the Kron4ek community archive of Valve's official source-tag builds.
@@ -5067,6 +5066,129 @@ proton_set_config_key() {
     mv "$tmp" "$cfg"
 }
 
+# Latest Proton LW release version (tag without leading v), or failure.
+proton_lw_latest_version() {
+    local response tag
+    response="$(curl -fsSL --max-time 15 "https://api.github.com/repos/${PROTON_LW_REPO}/releases/latest" 2>/dev/null)" || return 1
+    tag="$(printf '%s\n' "$response" | grep -m1 '"tag_name"' | sed -E 's/.*"tag_name": *"v?([^"]+)".*/\1/')"
+    [ -n "$tag" ] || return 1
+    printf '%s' "$tag"
+}
+
+# Update Proton LW itself from the latest GitHub release: download the
+# release's proton-install, extract the embedded runner, verify it,
+# back up the current script and swap it in atomically. $1 optionally
+# pins the version being installed (used by the update-check dialog).
+proton_update_self() {
+    local dest="$PROTON_SELF" version="${1:-}" tmp emb bak dir
+    if [ -z "$version" ]; then
+        version="$(proton_lw_latest_version)" || {
+            echo -e "${RED}Error:${RESET} could not determine the latest Proton LW release." >&2
+            return 1
+        }
+    fi
+    if [ "$version" = "$PROTON_LW_VERSION" ]; then
+        echo "Proton LW $version is already the latest release."
+        return 0
+    fi
+    dir="$(dirname -- "$dest")"
+    if [ ! -w "$dir" ]; then
+        echo -e "${RED}Error:${RESET} cannot write to $dir (package-managed install? update via your package manager instead)." >&2
+        return 1
+    fi
+    tmp="$(mktemp "$dir/.proton-lw-update.XXXXXX")" || return 1
+    if ! curl -fL --max-time 180 -o "$tmp" "https://github.com/${PROTON_LW_REPO}/releases/latest/download/proton-install"; then
+        rm -f "$tmp"
+        echo -e "${RED}Error:${RESET} failed to download the latest Proton LW installer." >&2
+        return 1
+    fi
+    emb="$(mktemp "$dir/.proton-lw-embedded.XXXXXX")" || { rm -f "$tmp"; return 1; }
+    if ! sed -n "/<<'__PROTON_SCRIPT_C9F3A7__'/,/^__PROTON_SCRIPT_C9F3A7__$/p" "$tmp" | sed '1d;$d' > "$emb" \
+        || [ ! -s "$emb" ] || ! bash -n "$emb" 2>/dev/null; then
+        rm -f "$tmp" "$emb"
+        echo -e "${RED}Error:${RESET} downloaded installer is invalid; nothing was changed." >&2
+        return 1
+    fi
+    rm -f "$tmp"
+    bak=""
+    if [ -f "$dest" ]; then
+        bak="$dest.bak.$(date +%Y%m%d%H%M%S)"
+        cp "$dest" "$bak" || { rm -f "$emb"; return 1; }
+    fi
+    chmod +x "$emb" || { rm -f "$emb"; return 1; }
+    if ! mv "$emb" "$dest"; then
+        if [ -n "$bak" ]; then mv "$bak" "$dest" 2>/dev/null || true; fi
+        echo -e "${RED}Error:${RESET} failed to install the update (previous version restored)." >&2
+        return 1
+    fi
+    echo -e "${GREEN}Updated:${RESET} Proton LW $PROTON_LW_VERSION -> $version"
+    [ -n "$bak" ] && echo "Previous version kept at: $bak"
+    echo "Restart proton to use the new version (already-running launches are unaffected)."
+    return 0
+}
+
+# Background update check (at most once every 8 hours): records the
+# attempt time first, fetches the latest release tag, and only then —
+# if a newer Proton LW exists — shows a YAD dialog offering Update /
+# Ignore for 8 hours / Always ignore. Runs detached after a launch;
+# every failure path is silent and can never block or break the launch
+# that spawned it. Opt out with PROTON_NO_UPDATE_CHECK=1 or by creating
+# ~/.config/proton/update-check-disabled.
+proton_update_check_async() {
+    local state_dir="$HOME/.config/proton"
+    local last_file="$state_dir/update-last-check"
+    local ignore_file="$state_dir/update-check-disabled"
+    [ -n "${PROTON_NO_UPDATE_CHECK:-}" ] && return 0
+    [ -f "$ignore_file" ] && return 0
+    command -v curl >/dev/null 2>&1 || return 0
+    mkdir -p "$state_dir" 2>/dev/null || return 0
+    local now last=0 tmp
+    now="$(date +%s 2>/dev/null)" || return 0
+    case "$now" in ''|*[!0-9]*) return 0 ;; esac
+    if [ -f "$last_file" ]; then
+        last="$(cat "$last_file" 2>/dev/null || echo 0)"
+        case "$last" in ''|*[!0-9]*) last=0 ;; esac
+    fi
+    [ $((now - last)) -lt 28800 ] && return 0
+    tmp="$(mktemp "$state_dir/.update-check.XXXXXX" 2>/dev/null)" || return 0
+    if ! { printf '%s\n' "$now" > "$tmp" && mv "$tmp" "$last_file"; }; then
+        rm -f "$tmp"
+        return 0
+    fi
+    command -v yad >/dev/null 2>&1 || return 0
+    { [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; } || return 0
+    local latest=""
+    latest="$(proton_lw_latest_version)" || return 0
+    [ -n "$latest" ] && [ "$latest" != "$PROTON_LW_VERSION" ] || return 0
+    local rc=0
+    yad --window-icon="$(proton_gui_icon)" --question --title="Proton LW update" --center --width=480 \
+        --text="Proton LW $latest is available (you have $PROTON_LW_VERSION).\n\nUpdate now?" \
+        --button="Update!gtk-ok:0" --button="Ignore for 8 hours!gtk-cancel:1" --button="Always ignore!gtk-delete:2" \
+        >/dev/null 2>&1 || rc=$?
+    case "$rc" in
+        0)
+            local log
+            log="$(mktemp)" || return 0
+            proton_update_self "$latest" >"$log" 2>&1 || true
+            yad --window-icon="$(proton_gui_icon)" --text-info --title="Proton LW update" --width=560 --height=300 --center < "$log" >/dev/null 2>&1 || true
+            rm -f "$log"
+            ;;
+        2)
+            : > "$ignore_file" 2>/dev/null || true
+            ;;
+        *)
+            : # ignore for 8 hours: attempt time already recorded above
+            ;;
+    esac
+    return 0
+}
+
+# Spawn the update check detached, shortly after a launch starts.
+proton_maybe_update_check() {
+    ( sleep 3; proton_update_check_async ) >/dev/null 2>&1 &
+    return 0
+}
+
 # Reinstall the proton script from the embedded copy in the installer
 # (default ~/proton-install). Heals direct edits to the installed copy.
 proton_install_self() {
@@ -5978,7 +6100,7 @@ proton_tui_key_versions() {
                         TUI_PROMPT="Download the latest GE-Proton now? Type y and press Enter: "
                         TUI_PROMPT_TEXT=""; TUI_PROMPT_KIND="confirm:update"
                     else
-                        proton_tui_run_capture "Updating GE-Proton to latest" "$PROTON_SELF" update || true; TUI_V_LOADED=0
+                        proton_tui_run_capture "Updating GE-Proton to latest" "$PROTON_SELF" update ge || true; TUI_V_LOADED=0
                     fi
                     ;;
                 4)
@@ -6510,7 +6632,7 @@ proton_tui_mouse_button() {
                         TUI_PROMPT="Download the latest GE-Proton now? Type y and press Enter: "
                         TUI_PROMPT_TEXT=""; TUI_PROMPT_KIND="confirm:update"
                     else
-                        proton_tui_run_capture "Updating GE-Proton to latest" "$PROTON_SELF" update || true; TUI_V_LOADED=0
+                        proton_tui_run_capture "Updating GE-Proton to latest" "$PROTON_SELF" update ge || true; TUI_V_LOADED=0
                     fi
                     ;;
                 download)
@@ -6763,7 +6885,7 @@ proton_manage_tui_main() {
                         confirm:update)
                             case "$_text" in
                                 y|Y|yes|YES)
-                                    proton_tui_run_capture "Updating GE-Proton to latest" "$PROTON_SELF" update || true
+                                    proton_tui_run_capture "Updating GE-Proton to latest" "$PROTON_SELF" update ge || true
                                     TUI_V_LOADED=0 ;;
                             esac
                             ;;
@@ -7109,7 +7231,7 @@ proton_manage_versions() {
             [ -n "$out" ] && proton_manage_run "Switching GE-Proton to $out" "$PROTON_SELF" switch "$out" || true
             ;;
         2)
-            proton_manage_run "Updating GE-Proton to latest" "$PROTON_SELF" update || true
+            proton_manage_run "Updating GE-Proton to latest" "$PROTON_SELF" update ge || true
             ;;
         4)
             local ver
@@ -7520,92 +7642,92 @@ proton_help() {
     echo "  proton <command> [options]"
     echo ""
     echo -e "${BLUE}COMMANDS${RESET}"
-    echo -e "  ${GREEN}proton winecfg${RESET}                 Launch Wine configuration"
-    echo -e "  ${GREEN}proton browser${RESET}                 Launch Internet Explorer (iexplore.exe)"
-    echo -e "  ${GREEN}proton cmd${RESET}                     Launch Windows command prompt"
-    echo -e "  ${GREEN}proton control${RESET}                 Open Control Panel"
-    echo -e "  ${GREEN}proton explorer${RESET}                Launch Windows explorer"
-    echo -e "  ${GREEN}proton notepad${RESET}                 Launch Notepad"
-    echo -e "  ${GREEN}proton regedit${RESET}                 Launch Windows registry editor"
-    echo -e "  ${GREEN}proton taskmgr${RESET}                 Launch Task Manager"
-    echo -e "  ${GREEN}proton uninstaller${RESET}             Launch Add/Remove program gui"
-    echo -e "  ${GREEN}proton winefile${RESET}                Open Wine file manager"
-    echo -e "  ${GREEN}proton winver${RESET}                  Show Windows version"
-    echo -e "  ${GREEN}proton help${RESET}                    Show this help message"
-    echo -e "  ${GREEN}proton winetricks${RESET}              Run winetricks (supports 'gui' and args)"
-    echo -e "  ${GREEN}proton update${RESET}                  Download & install the latest Proton (GE default; -valve for Valve)"
-    echo -e "  ${GREEN}proton download xx-xx[-valve]${RESET}  Download a version (GE default; -valve = Valve Proton)"
-    echo -e "  ${GREEN}proton version${RESET}                 Show the active Proton version (with -ge or -valve)"
-    echo -e "  ${GREEN}proton list${RESET}                    List installed GE-Proton versions (active marked)"
-    echo -e "  ${GREEN}proton switch xx-xx${RESET}            Point GE-Proton-latest at an installed version (-valve for Valve)"
-    echo -e "  ${GREEN}proton clean${RESET}                   Remove cached archives and temp extraction dirs"
-    echo -e "  ${GREEN}proton killall [--all]${RESET}         Stop this prefix's Wine processes (SIGTERM first; --all = every Wine process, asks first)"
-    echo -e "  ${GREEN}proton fix${RESET}                     Reset the prefix Windows folder to defaults (asks first; backup kept)"
-    echo -e "  ${GREEN}proton doctor${RESET}                  Run environment sanity checks"
-    echo -e "  ${GREEN}proton make-desktop file.exe${RESET}   Create a .desktop launcher (with PNG icon); --installed syncs prefix apps"
-    echo -e "  ${GREEN}proton completion [shell]${RESET}      Print shell completion (bash|zsh|fish)"
-    echo -e "  ${GREEN}proton man [install]${RESET}           Print (or install) the man page"
-    echo -e "  ${GREEN}proton config${RESET}                  Show config file path and current settings; 'edit' opens the config file in your editor"
-    echo -e "  ${GREEN}proton setup-kde${RESET}               Associate .exe files with proton (KDE) + right-click 'Make shortcut' (--no-shortcut-menu to skip); 'theme' applies KDE colors/fonts"
-    echo -e "  ${GREEN}proton manage${RESET}                  Open the YAD management GUI (launch, versions, config, tools, KDE/theme, doctor; --gui forces the window)"
-    echo -e "  ${GREEN}proton install${RESET}                 Reinstall proton from ~/proton-install (syncs the embedded copy)"
-    echo -e "  ${GREEN}proton uninstall [--yes]${RESET}       Remove proton and its desktop integration (settings/prefix kept; --purge also removes settings)"
+    echo -e "  ${GREEN}proton winecfg${RESET}                     Launch Wine configuration"
+    echo -e "  ${GREEN}proton browser${RESET}                     Launch Internet Explorer (iexplore.exe)"
+    echo -e "  ${GREEN}proton cmd${RESET}                         Launch Windows command prompt"
+    echo -e "  ${GREEN}proton control${RESET}                     Open Control Panel"
+    echo -e "  ${GREEN}proton explorer${RESET}                    Launch Windows explorer"
+    echo -e "  ${GREEN}proton notepad${RESET}                     Launch Notepad"
+    echo -e "  ${GREEN}proton regedit${RESET}                     Launch Windows registry editor"
+    echo -e "  ${GREEN}proton taskmgr${RESET}                     Launch Task Manager"
+    echo -e "  ${GREEN}proton uninstaller${RESET}                 Launch Add/Remove program gui"
+    echo -e "  ${GREEN}proton winefile${RESET}                    Open Wine file manager"
+    echo -e "  ${GREEN}proton winver${RESET}                      Show Windows version"
+    echo -e "  ${GREEN}proton help${RESET}                        Show this help message"
+    echo -e "  ${GREEN}proton winetricks${RESET}                  Run winetricks (supports 'gui' and args)"
+    echo -e "  ${GREEN}proton update${RESET}                      Update Proton LW from GitHub (bare/self); 'update ge' = latest GE-Proton"
+    echo -e "  ${GREEN}proton download xx-xx[-valve]${RESET}      Download a version (GE default; -valve = Valve Proton)"
+    echo -e "  ${GREEN}proton version${RESET}                     Show the active Proton version (with -ge or -valve)"
+    echo -e "  ${GREEN}proton list${RESET}                        List installed GE-Proton versions (active marked)"
+    echo -e "  ${GREEN}proton switch xx-xx${RESET}                Point GE-Proton-latest at an installed version (-valve for Valve)"
+    echo -e "  ${GREEN}proton clean${RESET}                       Remove cached archives and temp extraction dirs"
+    echo -e "  ${GREEN}proton killall [--all]${RESET}             Stop this prefix's Wine processes (SIGTERM first; --all = every Wine process, asks first)"
+    echo -e "  ${GREEN}proton fix${RESET}                         Reset the prefix Windows folder to defaults (asks first; backup kept)"
+    echo -e "  ${GREEN}proton doctor${RESET}                      Run environment sanity checks"
+    echo -e "  ${GREEN}proton make-desktop file.exe${RESET}       Create a .desktop launcher (with PNG icon); --installed syncs prefix apps"
+    echo -e "  ${GREEN}proton completion [shell]${RESET}          Print shell completion (bash|zsh|fish)"
+    echo -e "  ${GREEN}proton man [install]${RESET}               Print (or install) the man page"
+    echo -e "  ${GREEN}proton config${RESET}                      Show config file path and current settings; 'edit' opens the config file in your editor"
+    echo -e "  ${GREEN}proton setup-kde${RESET}                   Associate .exe files with proton (KDE) + right-click 'Make shortcut' (--no-shortcut-menu to skip); 'theme' applies KDE colors/fonts"
+    echo -e "  ${GREEN}proton manage${RESET}                      Open the YAD management GUI (launch, versions, config, tools, KDE/theme, doctor; --gui forces the window)"
+    echo -e "  ${GREEN}proton install${RESET}                     Reinstall proton from ~/proton-install (syncs the embedded copy)"
+    echo -e "  ${GREEN}proton uninstall [--yes]${RESET}           Remove proton and its desktop integration (settings/prefix kept; --purge also removes settings)"
     echo ""
     echo -e "${BLUE}ARGUMENTS${RESET}  (options go after the exe: proton app.exe --arg:flag1,flag2 [--dry])"
-    echo -e "  ${GREEN}controller${RESET}                 Force SDL input backend (${YELLOW}PROTON_PREFER_SDL=1${RESET})"
-    echo -e "  ${GREEN}no_steaminput${RESET}              Disable SteamInput (${YELLOW}PROTON_NO_STEAMINPUT=1${RESET})"
-    echo -e "  ${GREEN}nvidia_compatability${RESET}       Enable nvidia variables for older games, try without first (${YELLOW}too many to list${RESET}; alias: nvidia_prime)"
-    echo -e "  ${GREEN}amd_compatability${RESET}          Enable amd variables for older games, try without first (${YELLOW}too many to list${RESET}; alias: amd_prime)"
-    echo -e "  ${GREEN}mesa_fps${RESET}                   Enable Mesa overlay (${YELLOW}VK_INSTANCE_LAYERS=VK_LAYER_MESA_overlay${RESET})"
-    echo -e "  ${GREEN}dxvk_async_on${RESET}              Enable DXVK async, legacy patched builds only (${YELLOW}DXVK_ASYNC=1${RESET})"
-    echo -e "  ${GREEN}dxvk_async_off${RESET}             Disable DXVK async, legacy (${YELLOW}DXVK_ASYNC=0${RESET})"
-    echo -e "  ${GREEN}dxvk_shadercache_off${RESET}       Disable DXVK shader cache (${YELLOW}DXVK_SHADER_CACHE=0${RESET})"
-    echo -e "  ${GREEN}dxvk_statecache_on/off${RESET}     Deprecated aliases (map to shader cache on/off)"
-    echo -e "  ${GREEN}dxvk_fps${RESET}                   DXVK HUD (${YELLOW}DXVK_HUD=fps,frametimes,gpuload${RESET})"
-    echo -e "  ${GREEN}vkd3d_fps${RESET}                  VKD3D HUD, prefer mangohud (${YELLOW}VKD3D_HUD=fps${RESET})"
-    echo -e "  ${GREEN}vkd3d_dxr${RESET}                  Enable VKD3D DXR (${YELLOW}VKD3D_CONFIG=dxr${RESET})"
-    echo -e "  ${GREEN}vkd3d_nodxr${RESET}                Disable VKD3D DXR (${YELLOW}VKD3D_CONFIG=nodxr${RESET})"
-    echo -e "  ${GREEN}debug_proton_log${RESET}           Enable Proton logging (${YELLOW}PROTON_LOG=1${RESET})"
-    echo -e "  ${GREEN}no_esync${RESET}                   Disable esync (${YELLOW}PROTON_NO_ESYNC=1, WINEESYNC=0${RESET})"
-    echo -e "  ${GREEN}no_fsync${RESET}                   Disable fsync (${YELLOW}PROTON_NO_FSYNC=1, WINEFSYNC=0${RESET})"
-    echo -e "  ${GREEN}use_wined3d${RESET}                Use WineD3D instead of DXVK (${YELLOW}PROTON_USE_WINED3D=1${RESET})"
-    echo -e "  ${GREEN}postprocess_vkb${RESET}            Enable VKBasalt (${YELLOW}ENABLE_VKBASALT=1${RESET})"
-    echo -e "  ${GREEN}nvapi${RESET}                      Enable NVAPI (${YELLOW}PROTON_ENABLE_NVAPI=1${RESET})"
-    echo -e "  ${GREEN}hide_nvidia_gpu${RESET}            Hide NVIDIA GPU (${YELLOW}PROTON_HIDE_NVIDIA_GPU=1${RESET})"
-    echo -e "  ${GREEN}driver_mesa_glthread${RESET}       Enable Mesa GL thread (${YELLOW}MESA_GLTHREAD=true${RESET})"
-    echo -e "  ${GREEN}driver_gl_threaded${RESET}         Enable threaded OpenGL (${YELLOW}__GL_THREADED_OPTIMIZATIONS=1${RESET})"
-    echo -e "  ${GREEN}gamemode${RESET}                   Enable GameMode (${YELLOW}gamemode=1${RESET})"
-    echo -e "  ${GREEN}debug_fixme${RESET}                Wine fixme logging (${YELLOW}WINEDEBUG=+fixme${RESET})"
-    echo -e "  ${GREEN}debug_xinput${RESET}               HID + XInput logging (${YELLOW}WINEDEBUG=+xinput,+hid${RESET})"
-    echo -e "  ${GREEN}force_x11${RESET}                  Force X11 (${YELLOW}WINE_VK_USE_X11=1${RESET})"
-    echo -e "  ${GREEN}force_wayland${RESET}              Enable Wayland (${YELLOW}PROTON_ENABLE_WAYLAND=1${RESET})"
-    echo -e "  ${GREEN}fsr_on${RESET}                     Enable fullscreen FSR upscaling (${YELLOW}WINE_FULLSCREEN_FSR=1${RESET})"
-    echo -e "  ${GREEN}fsr_strength=N${RESET}             FSR sharpness (${YELLOW}WINE_FULLSCREEN_FSR_STRENGTH=N${RESET})"
-    echo -e "  ${GREEN}no_ntsync${RESET}                  Disable NTSync (${YELLOW}PROTON_NO_NTSYNC=1${RESET})"
+    echo -e "  ${GREEN}controller${RESET}                     Force SDL input backend (${YELLOW}PROTON_PREFER_SDL=1${RESET})"
+    echo -e "  ${GREEN}no_steaminput${RESET}                  Disable SteamInput (${YELLOW}PROTON_NO_STEAMINPUT=1${RESET})"
+    echo -e "  ${GREEN}nvidia_compatability${RESET}           Enable nvidia variables for older games, try without first (${YELLOW}too many to list${RESET}; alias: nvidia_prime)"
+    echo -e "  ${GREEN}amd_compatability${RESET}              Enable amd variables for older games, try without first (${YELLOW}too many to list${RESET}; alias: amd_prime)"
+    echo -e "  ${GREEN}mesa_fps${RESET}                       Enable Mesa overlay (${YELLOW}VK_INSTANCE_LAYERS=VK_LAYER_MESA_overlay${RESET})"
+    echo -e "  ${GREEN}dxvk_async_on${RESET}                  Enable DXVK async, legacy patched builds only (${YELLOW}DXVK_ASYNC=1${RESET})"
+    echo -e "  ${GREEN}dxvk_async_off${RESET}                 Disable DXVK async, legacy (${YELLOW}DXVK_ASYNC=0${RESET})"
+    echo -e "  ${GREEN}dxvk_shadercache_off${RESET}           Disable DXVK shader cache (${YELLOW}DXVK_SHADER_CACHE=0${RESET})"
+    echo -e "  ${GREEN}dxvk_statecache_on/off${RESET}         Deprecated aliases (map to shader cache on/off)"
+    echo -e "  ${GREEN}dxvk_fps${RESET}                       DXVK HUD (${YELLOW}DXVK_HUD=fps,frametimes,gpuload${RESET})"
+    echo -e "  ${GREEN}vkd3d_fps${RESET}                      VKD3D HUD, prefer mangohud (${YELLOW}VKD3D_HUD=fps${RESET})"
+    echo -e "  ${GREEN}vkd3d_dxr${RESET}                      Enable VKD3D DXR (${YELLOW}VKD3D_CONFIG=dxr${RESET})"
+    echo -e "  ${GREEN}vkd3d_nodxr${RESET}                    Disable VKD3D DXR (${YELLOW}VKD3D_CONFIG=nodxr${RESET})"
+    echo -e "  ${GREEN}debug_proton_log${RESET}               Enable Proton logging (${YELLOW}PROTON_LOG=1${RESET})"
+    echo -e "  ${GREEN}no_esync${RESET}                       Disable esync (${YELLOW}PROTON_NO_ESYNC=1, WINEESYNC=0${RESET})"
+    echo -e "  ${GREEN}no_fsync${RESET}                       Disable fsync (${YELLOW}PROTON_NO_FSYNC=1, WINEFSYNC=0${RESET})"
+    echo -e "  ${GREEN}use_wined3d${RESET}                    Use WineD3D instead of DXVK (${YELLOW}PROTON_USE_WINED3D=1${RESET})"
+    echo -e "  ${GREEN}postprocess_vkb${RESET}                Enable VKBasalt (${YELLOW}ENABLE_VKBASALT=1${RESET})"
+    echo -e "  ${GREEN}nvapi${RESET}                          Enable NVAPI (${YELLOW}PROTON_ENABLE_NVAPI=1${RESET})"
+    echo -e "  ${GREEN}hide_nvidia_gpu${RESET}                Hide NVIDIA GPU (${YELLOW}PROTON_HIDE_NVIDIA_GPU=1${RESET})"
+    echo -e "  ${GREEN}driver_mesa_glthread${RESET}           Enable Mesa GL thread (${YELLOW}MESA_GLTHREAD=true${RESET})"
+    echo -e "  ${GREEN}driver_gl_threaded${RESET}             Enable threaded OpenGL (${YELLOW}__GL_THREADED_OPTIMIZATIONS=1${RESET})"
+    echo -e "  ${GREEN}gamemode${RESET}                       Enable GameMode (${YELLOW}gamemode=1${RESET})"
+    echo -e "  ${GREEN}debug_fixme${RESET}                    Wine fixme logging (${YELLOW}WINEDEBUG=+fixme${RESET})"
+    echo -e "  ${GREEN}debug_xinput${RESET}                   HID + XInput logging (${YELLOW}WINEDEBUG=+xinput,+hid${RESET})"
+    echo -e "  ${GREEN}force_x11${RESET}                      Force X11 (${YELLOW}WINE_VK_USE_X11=1${RESET})"
+    echo -e "  ${GREEN}force_wayland${RESET}                  Enable Wayland (${YELLOW}PROTON_ENABLE_WAYLAND=1${RESET})"
+    echo -e "  ${GREEN}fsr_on${RESET}                         Enable fullscreen FSR upscaling (${YELLOW}WINE_FULLSCREEN_FSR=1${RESET})"
+    echo -e "  ${GREEN}fsr_strength=N${RESET}                 FSR sharpness (${YELLOW}WINE_FULLSCREEN_FSR_STRENGTH=N${RESET})"
+    echo -e "  ${GREEN}no_ntsync${RESET}                      Disable NTSync (${YELLOW}PROTON_NO_NTSYNC=1${RESET})"
     echo -e "  ${GREEN}no_d3d9, no_d3d10, no_d3d11, no_d3d12${RESET}"
-    echo "                             Disable D3D9/10/11/12 for troubleshooting (PROTON_NO_D3D9=1 etc.)"
-    echo -e "  ${GREEN}no_midi_synth${RESET}              Disable MIDI synthesizer (${YELLOW}PROTON_NO_MIDI_SYNTH=1${RESET})"
-    echo -e "  ${GREEN}video_fix${RESET}                  Work around video playback issues (${YELLOW}WINE_DO_NOT_CREATE_DXGI_DEVICE_MANAGER=1${RESET})"
-    echo -e "  ${GREEN}old_gl_string${RESET}              Fix older OpenGL games (${YELLOW}PROTON_OLD_GL_STRING=1${RESET})"
-    echo -e "  ${GREEN}enable_winebth${RESET}             Enable Bluetooth LE (${YELLOW}PROTON_ENABLE_WINEBTH=1${RESET})"
-    echo -e "  ${GREEN}mangohud${RESET}                   MangoHud performance overlay (if installed)"
-    echo -e "  ${GREEN}vkbasalt${RESET}                   vkBasalt post-processing (alias: postprocess_vkb)"
-    echo -e "  ${GREEN}no_hdr${RESET}                     Disable HDR reporting (${YELLOW}DXVK_NO_HDR=1${RESET})"
-    echo -e "  ${GREEN}force_hdr${RESET}                  Force HDR reporting (${YELLOW}PROTON_FORCE_HDR=1${RESET})"
-    echo -e "  ${GREEN}integer_scaling${RESET}            Integer scaling (${YELLOW}WINE_FULLSCREEN_INTEGER_SCALING=1${RESET})"
-    echo -e "  ${GREEN}dxvk_log_info/debug${RESET}        DXVK log level (${YELLOW}DXVK_LOG_LEVEL=info|debug${RESET})"
-    echo -e "  ${GREEN}dxvk_fps_limit=N${RESET}           Limit FPS (${YELLOW}DXVK_CONFIG=dxvk.maxFrameRate=N${RESET})"
-    echo -e "  ${GREEN}dxvk_device=NAME${RESET}           Select GPU by name (${YELLOW}DXVK_FILTER_DEVICE_NAME=NAME${RESET})"
-    echo -e "  ${GREEN}vkd3d_single_queue${RESET}         Disable VKD3D async queues (${YELLOW}VKD3D_CONFIG=single_queue${RESET})"
-    echo -e "  ${GREEN}vkd3d_device=N${RESET}             Select Vulkan device index (${YELLOW}VKD3D_VULKAN_DEVICE=N${RESET})"
-    echo -e "  ${GREEN}vkd3d_log_debug${RESET}            VKD3D debug logging (${YELLOW}VKD3D_LOG_LEVEL=debug${RESET})"
-    echo -e "  ${GREEN}--env KEY=VALUE${RESET}            Set any environment variable for this launch (repeatable; wins over toggles/profiles)"
-    echo -e "  ${GREEN}debug${RESET}                      Enable multiple debug layers (${YELLOW}PROTON_LOG=1, WINEDEBUG=+xinput,+hid${RESET})"
-    echo -e "  ${GREEN}use_steam${RESET}                  Enable Steam client integration (${YELLOW}PROTON_DISABLE_LSTEAMCLIENT=0${RESET}, default is ${YELLOW}1${RESET})"
-    echo -e "  ${GREEN}force_id=NNNNN${RESET}             Force Steam AppId for game detection/fixes (${YELLOW}SteamAppId=NNNNN${RESET})"
-    echo -e "  ${GREEN}protonfixes${RESET}                Launch with the waitforexitandrun verb so ProtonFixes apply (default)"
-    echo -e "  ${GREEN}plain_run${RESET}                  Launch with the plain run verb instead (no ProtonFixes)"
-    echo -e "  ${GREEN}--dry${RESET}                      Print the resolved command + env instead of launching"
+    echo "                                 Disable D3D9/10/11/12 for troubleshooting (PROTON_NO_D3D9=1 etc.)"
+    echo -e "  ${GREEN}no_midi_synth${RESET}                  Disable MIDI synthesizer (${YELLOW}PROTON_NO_MIDI_SYNTH=1${RESET})"
+    echo -e "  ${GREEN}video_fix${RESET}                      Work around video playback issues (${YELLOW}WINE_DO_NOT_CREATE_DXGI_DEVICE_MANAGER=1${RESET})"
+    echo -e "  ${GREEN}old_gl_string${RESET}                  Fix older OpenGL games (${YELLOW}PROTON_OLD_GL_STRING=1${RESET})"
+    echo -e "  ${GREEN}enable_winebth${RESET}                 Enable Bluetooth LE (${YELLOW}PROTON_ENABLE_WINEBTH=1${RESET})"
+    echo -e "  ${GREEN}mangohud${RESET}                       MangoHud performance overlay (if installed)"
+    echo -e "  ${GREEN}vkbasalt${RESET}                       vkBasalt post-processing (alias: postprocess_vkb)"
+    echo -e "  ${GREEN}no_hdr${RESET}                         Disable HDR reporting (${YELLOW}DXVK_NO_HDR=1${RESET})"
+    echo -e "  ${GREEN}force_hdr${RESET}                      Force HDR reporting (${YELLOW}PROTON_FORCE_HDR=1${RESET})"
+    echo -e "  ${GREEN}integer_scaling${RESET}                Integer scaling (${YELLOW}WINE_FULLSCREEN_INTEGER_SCALING=1${RESET})"
+    echo -e "  ${GREEN}dxvk_log_info/debug${RESET}            DXVK log level (${YELLOW}DXVK_LOG_LEVEL=info|debug${RESET})"
+    echo -e "  ${GREEN}dxvk_fps_limit=N${RESET}               Limit FPS (${YELLOW}DXVK_CONFIG=dxvk.maxFrameRate=N${RESET})"
+    echo -e "  ${GREEN}dxvk_device=NAME${RESET}               Select GPU by name (${YELLOW}DXVK_FILTER_DEVICE_NAME=NAME${RESET})"
+    echo -e "  ${GREEN}vkd3d_single_queue${RESET}             Disable VKD3D async queues (${YELLOW}VKD3D_CONFIG=single_queue${RESET})"
+    echo -e "  ${GREEN}vkd3d_device=N${RESET}                 Select Vulkan device index (${YELLOW}VKD3D_VULKAN_DEVICE=N${RESET})"
+    echo -e "  ${GREEN}vkd3d_log_debug${RESET}                VKD3D debug logging (${YELLOW}VKD3D_LOG_LEVEL=debug${RESET})"
+    echo -e "  ${GREEN}--env KEY=VALUE${RESET}                Set any environment variable for this launch (repeatable; wins over toggles/profiles)"
+    echo -e "  ${GREEN}debug${RESET}                          Enable multiple debug layers (${YELLOW}PROTON_LOG=1, WINEDEBUG=+xinput,+hid${RESET})"
+    echo -e "  ${GREEN}use_steam${RESET}                      Enable Steam client integration (${YELLOW}PROTON_DISABLE_LSTEAMCLIENT=0${RESET}, default is ${YELLOW}1${RESET})"
+    echo -e "  ${GREEN}force_id=NNNNN${RESET}                 Force Steam AppId for game detection/fixes (${YELLOW}SteamAppId=NNNNN${RESET})"
+    echo -e "  ${GREEN}protonfixes${RESET}                    Launch with the waitforexitandrun verb so ProtonFixes apply (default)"
+    echo -e "  ${GREEN}plain_run${RESET}                      Launch with the plain run verb instead (no ProtonFixes)"
+    echo -e "  ${GREEN}--dry${RESET}                          Print the resolved command + env instead of launching"
     echo ""
     echo -e "${BLUE}CONFIGURATION${RESET}"
     echo -e "  Config file:    ${GREEN}$CONFIG_FILE${RESET}"
@@ -7691,11 +7813,17 @@ case "${1:-}" in
         exec "$winetricks_bin" "$@"
         ;;
     update)
+        case "${2:-}" in
+            ""|self|--self)
+                proton_update_self || exit 1
+                exit 0
+                ;;
+        esac
         _flavor=ge; _spec_arg=""
         for _a in "${@:2}"; do
             case "$_a" in
-                -valve) _flavor=valve ;;
-                -ge)    _flavor=ge ;;
+                -valve|valve) _flavor=valve ;;
+                -ge|ge)       _flavor=ge ;;
                 "")     ;;
                 *)      _spec_arg="$_a" ;;
             esac
@@ -7836,6 +7964,10 @@ case "${1:-}" in
             echo -e "${RED}Error:${RESET} usage: proton app /path/to/app.exe [args...]" >&2
             exit 1
         fi
+        ;;
+    --version|-V)
+        echo "Proton LW $PROTON_LW_VERSION"
+        exit 0
         ;;
     help|--help|-h)
         proton_help
@@ -8208,6 +8340,10 @@ set -- "${NEWARGS[@]+"${NEWARGS[@]}"}"
     # Installer-looking launches run without exec so installed apps can be
     # synchronized into .desktop launchers right afterwards (add/update/
     # remove), unless disabled with PROTON_AUTO_DESKTOP=0.
+    # Background Proton LW update check: detached, runs after this
+    # launch has started, and can never interfere with it.
+    proton_maybe_update_check
+
     LAUNCH_VERB_OVERRIDE="$_launch_verb"
     if proton_is_installer_name "$EXE_BASE"; then
         _run_rc=0

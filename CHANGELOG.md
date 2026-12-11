@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 — first public pre-release
+## 0.0.1 — first public pre-release
 
 The first public snapshot of proton-script: a single-file Bash installer
 and runner that makes Windows executables feel like native apps on Linux,

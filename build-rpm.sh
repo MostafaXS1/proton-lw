@@ -7,7 +7,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname -- "$0")" && pwd)"
 cd "$ROOT"
-VERSION="0.1.0"   # keep in sync with packaging/proton-script.spec
+VERSION="0.0.1"   # keep in sync with packaging/proton-script.spec
 mkdir -p dist bin
 
 echo "==> Extracting standalone bin/proton from proton-install"

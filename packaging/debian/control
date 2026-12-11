@@ -1,5 +1,5 @@
 Package: proton-script
-Version: 0.1.0
+Version: 0.0.1
 Architecture: all
 Maintainer: proton-script contributors <noreply@localhost>
 Depends: yad, bash, coreutils, curl, tar, gzip, file

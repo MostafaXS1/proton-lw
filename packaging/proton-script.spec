@@ -1,5 +1,5 @@
 Name:           proton-script
-Version:        0.1.0
+Version:        0.0.1
 Release:        1%{?dist}
 Summary:        Run Windows games and programs through GE-Proton, launcher-free
 License:        MIT
@@ -48,6 +48,6 @@ install -D -m 0644 %{SOURCE4} %{buildroot}%{_datadir}/icons/hicolor/scalable/app
 %{_datadir}/icons/hicolor/scalable/apps/proton-script.svg
 
 %changelog
-* Fri Dec 11 2026 proton-script contributors <noreply@localhost> - 0.1.0-1
+* Fri Dec 11 2026 proton-script contributors <noreply@localhost> - 0.0.1-1
 - Initial pre-release package: standalone proton runner with yad dialogs
   and terminal fallback.

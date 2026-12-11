@@ -28,12 +28,8 @@
     <rect x="28" y="62" width="200" height="3" fill="#3daee9"/>
   </g>
 
-  <!-- titlebar app icon: panes-only mark taken from the main logo -->
-  <path fill="url(#pane)" transform="translate(39 41) scale(0.625)"
-        d="M0 3.449L9.75 2.1v9.451H0m10.949-9.602L24 0v11.4H10.949M0 12.6h9.75v9.451L0 20.699M10.949 12.6H24V24l-12.9-1.801z"/>
-
   <!-- window title -->
-  <text x="62" y="54" font-family="Noto Sans, sans-serif" font-size="12.5" font-weight="600" fill="#fcfcfc">Proton LW</text>
+  <text x="42" y="54" font-family="Noto Sans, sans-serif" font-size="12.5" font-weight="600" fill="#fcfcfc">Proton LW</text>
   <!-- Breeze caption buttons: exact breeze-dark glyph paths
        (minimize = chevron down, maximize = chevron up, close = X) -->
   <g fill="#d7dde5">

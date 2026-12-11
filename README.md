@@ -1,5 +1,7 @@
 # Proton LW
 
+<p align="center"><img src="assets/icon.png" width="160" alt="Proton LW logo"></p>
+
 **Run Windows games and programs like a native `.exe`, no launcher, no
 prefix juggling.**
 
@@ -13,9 +15,29 @@ Dead simple after setup. Stupid lightweight: one Bash script, no daemon,
 no account, no library, no database, everything lives in plain files
 under your home directory, and nothing ever needs root.
 
-> **Status:** first public pre-release (0.1.0). Tested primarily on
+> **Status:** first public pre-release (0.0.1). Tested primarily on
 > KDE/Fedora-class systems; other desktops/distros should work (the
 > terminal UI needs only Bash), but please report what breaks.
+
+## Install (one line)
+
+```sh
+curl -fsSL https://github.com/MostafaXS1/proton-script/releases/latest/download/proton-install -o proton-install && chmod +x proton-install && ./proton-install
+```
+
+## Highlights
+
+- **One shared Windows prefix** under your home folder, asked about during
+  setup (default `~/windows-drive`) — no per-game prefix juggling.
+- **Double-click friendly:** with the optional KDE setup, `.exe`/`.msi`
+  files open with Proton, and installed Windows apps appear in your start
+  menu like native apps.
+- **Per-app profiles, CLI overrides:** `--arg:` flags,
+  `--env KEY=VALUE`, and `proton profile edit` for per-game tweaks.
+- **Steam game detection:** ProtonFixes gets the right game ID from your
+  Steam libraries (or force it with `--arg:force_id=NNNNN`).
+- **Reversible and root-free:** every integration has an undo that
+  preserves your later changes; nothing runs in the background.
 
 ## Install
 
@@ -104,8 +126,16 @@ the background, nothing phoning home, and every integration reversible.
 
 ## Updating / removing
 
+Proton LW checks for its own updates in the background at most once
+every 8 hours, shortly *after* a launch (it never blocks or affects the
+launch itself). When a new release exists it offers a dialog: **Update**,
+**Ignore for 8 hours**, or **Always ignore** (the choice is remembered in
+`~/.config/proton/`; opt out entirely with `PROTON_NO_UPDATE_CHECK=1`).
+
 ```sh
-proton update          # latest GE-Proton (previous versions are kept)
+proton update          # update Proton LW itself from GitHub (bare/self)
+proton update ge       # latest GE-Proton (previous versions are kept)
+proton update -valve   # latest Valve Proton
 proton list            # installed GE-Proton versions
 proton switch 11-1     # activate an older version
 proton uninstall       # remove Proton's integration (keeps prefix/games)
@@ -132,8 +162,8 @@ script and the embedded copy.
 
 Pre-built packages are in `dist/` (build artifacts, not committed):
 
-- `proton-script-0.1.0-1.fc44.noarch.rpm`, Fedora/RHEL family
-- `proton-script_0.1.0_all.deb`, Debian/Ubuntu family
+- `proton-script-0.0.1-1.fc44.noarch.rpm`, Fedora/RHEL family
+- `proton-script_0.0.1_all.deb`, Debian/Ubuntu family
 
 Both install the standalone runner as `/usr/bin/proton` and **require
 `yad`** (graphical dialogs; the runner still falls back to a terminal UI
