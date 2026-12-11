@@ -92,6 +92,29 @@ the complete `proton` runner embedded inside it (between the
 again to apply. `proton doctor` checks for drift between the installed
 script and the embedded copy.
 
+## Packages (RPM / DEB)
+
+Pre-built packages are in `dist/` (build artifacts, not committed):
+
+- `proton-script-0.1.0-1.fc44.noarch.rpm` — Fedora/RHEL family
+- `proton-script_0.1.0_all.deb` — Debian/Ubuntu family
+
+Both install the standalone runner as `/usr/bin/proton` and **require
+`yad`** (graphical dialogs; the runner still falls back to a terminal UI
+without it at runtime), plus `bash`, `coreutils`, `curl`, `tar`, `gzip`
+and `file`. python3, MangoHud, vkBasalt and GameMode stay optional.
+
+Rebuild them from the committed packaging sources:
+
+```sh
+./packaging/build-packages.sh   # needs rpmbuild + dpkg-deb
+```
+
+Repository layout: `proton-install` is the one-file installer (source of
+truth; `bin/proton` is extracted from its embedded copy at build time),
+`bin/` holds the standalone runner, `packaging/` holds the RPM spec, the
+Debian control file and the build script.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).

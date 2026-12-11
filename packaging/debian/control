@@ -1,0 +1,18 @@
+Package: proton-script
+Version: 0.1.0
+Architecture: all
+Maintainer: proton-script contributors <noreply@localhost>
+Depends: yad, bash, coreutils, curl, tar, gzip, file
+Section: utils
+Priority: optional
+Description: Run Windows games and programs through GE-Proton, launcher-free
+ proton-script makes running Windows games and programs feel like running
+ a native executable: one small Bash runner around GE-Proton, one shared
+ persistent Windows prefix under your home folder, no launcher, no library,
+ no account and no background service. Installed Windows apps appear in
+ your desktop menu like native apps.
+ .
+ YAD is required for the graphical dialogs (the runner falls back to a
+ terminal UI without it). curl/tar/gzip/file are used for GE-Proton
+ downloads and MIME detection; python3, MangoHud, vkBasalt and GameMode
+ remain optional enhancements, not requirements.
