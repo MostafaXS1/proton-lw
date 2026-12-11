@@ -66,6 +66,40 @@ shared prefix show up in your start menu automatically
   synced shortcuts all have `undo` paths that preserve your later changes.
 - **No sudo, ever.** The installer and runner operate only under `$HOME`.
 
+## How this compares to other game launchers
+
+Launchers such as **Heroic**, **Lutris**, **Bottles** and **Steam** are
+excellent at managing *libraries*: store accounts, artwork, per-game
+runners and isolated prefixes per title. proton-script deliberately does
+none of that. It is not a launcher at all, it is a *runner* for the
+executable you already have.
+
+| | proton-script | Heroic / Lutris / Bottles | Steam (as a launcher) |
+|---|---|---|---|
+| Main job | Run any `.exe`/`.msi` you downloaded | Manage a game library across stores/runners | Store, library and online play |
+| Prefixes | **One shared prefix** for everything | One prefix per game | One compatdata prefix per game |
+| Library / accounts / store | None, by design | Yes | Yes |
+| After setup | Double-click the exe in your file manager | Add/import games inside the launcher | Add games inside Steam |
+| Per-app tweaks | Profile file + `--arg:` / `--env` on the command line | Per-game settings screens | Per-game launch options |
+| Footprint | One Bash script, no daemon, no database | Full GUI application | Full game client |
+| Windows (non-game) apps | First-class: any Windows program | Possible, but games are the focus | Games are the focus |
+
+If you want store integration, library sync or strict per-game isolation,
+use a launcher, they are very good at it. proton-script complements them:
+it handles the loose `.exe` in your Downloads folder, the installer from a
+friend, the old Windows utility, with zero library to maintain.
+
+### The end goal
+
+Make running Windows games and programs **as seamless as running an exe**:
+download it, double-click it, it installs, it shows up in your start menu,
+and you forget proton-script exists. Install once, configure once, in one
+shared Windows environment that feels like a normal part of your machine,
+not a collection of disposable per-game sandboxes managed through yet
+another application. Dead simple after setup, and stupid lightweight:
+a single script, plain files under your home folder, nothing running in
+the background, nothing phoning home, and every integration reversible.
+
 ## Updating / removing
 
 ```sh
