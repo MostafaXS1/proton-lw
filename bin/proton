@@ -1329,13 +1329,65 @@ proton_clean() {
     return 0
 }
 
+# Find GE-Proton's default prefix template windows dir (used to restore
+# a fresh default windows/ skeleton; GE-Proton's setup_prefix only copies
+# the default prefix when the creation guard is missing, so it never
+# recreates windows/ on an existing prefix by itself).
+proton_default_windows_template() {
+    local dir
+    local -a cands=()
+    case "$(uname -m 2>/dev/null || true)" in
+        aarch64|arm64) cands=("$PROTON_DIR/files/share/default_pfx_arm64" "$PROTON_DIR/files/share/default_pfx") ;;
+        *) cands=("$PROTON_DIR/files/share/default_pfx" "$PROTON_DIR/files/share/default_pfx_arm64") ;;
+    esac
+    for dir in "${cands[@]}"; do
+        if [ -d "$dir/drive_c/windows" ]; then
+            printf '%s' "$dir/drive_c/windows"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Copy a default_pfx windows/ tree into the prefix: directories and
+# regular files copied as-is, symlinks recreated as absolute links (like
+# GE-Proton's pfx_copy does, so relative ../lib/wine links resolve to the
+# active GE-Proton install from the new location).
+proton_copy_default_windows() {
+    local src_w="$1" dest="$2" rel s_path d_path link abs
+    [ -d "$src_w" ] || return 1
+    mkdir -p "$dest" || return 1
+    while IFS= read -r -d '' rel; do
+        [ "$rel" = "." ] && continue
+        mkdir -p "$dest/$rel" || return 1
+    done < <(cd "$src_w" && find . -mindepth 1 -type d -print0)
+    while IFS= read -r -d '' rel; do
+        s_path="$src_w/$rel"
+        d_path="$dest/$rel"
+        if [ -L "$s_path" ]; then
+            link="$(readlink -- "$s_path")" || return 1
+            case "$link" in
+                /*) abs="$link" ;;
+                *)
+                    abs="$(realpath -m -- "$(dirname -- "$s_path")/$link" 2>/dev/null || printf '%s/%s' "$(dirname -- "$s_path")" "$link")"
+                    ;;
+            esac
+            ln -s -- "$abs" "$d_path" || return 1
+        else
+            cp -a -- "$s_path" "$d_path" || return 1
+        fi
+    done < <(cd "$src_w" && find . -mindepth 1 \( -type f -o -type l \) -print0)
+    return 0
+}
+
 # proton fix [reset-windows] [--yes]
 # Reset the Windows folder inside the shared prefix: the existing
-# windows/ directory is moved aside to a timestamped backup and
-# GE-Proton recreates a fresh default Windows folder on the next launch.
-# Programs installed elsewhere in the prefix are untouched; custom files
-# inside windows/ (fonts, DLLs) are preserved in the backup. Confirmation
-# is required first (typed 'yes' interactively, or --yes).
+# windows/ directory is moved aside to a timestamped backup and a fresh
+# default Windows folder is restored immediately from GE-Proton's
+# default prefix template. Programs installed elsewhere in the prefix
+# are untouched; custom files inside windows/ (fonts, DLLs) are preserved
+# in the backup. Confirmation is required first (typed 'yes'
+# interactively, or --yes).
 proton_fix() {
     local action="reset-windows" yes=0 arg
     for arg in "$@"; do
@@ -1373,13 +1425,23 @@ proton_fix() {
             ;;
     esac
 
-    if [ ! -d "$win_dir" ]; then
-        echo -e "${YELLOW}Note:${RESET} no Windows folder at $win_dir yet; GE-Proton will create it fresh on the next launch. Nothing to reset."
-        return 0
+    local tmpl
+    if ! tmpl="$(proton_default_windows_template)"; then
+        echo -e "${RED}Error:${RESET} cannot reset the Windows folder: GE-Proton's default prefix template was not found (looked under $PROTON_DIR/files/share/default_pfx*/drive_c/windows). Nothing was changed." >&2
+        return 1
     fi
 
     if proton_wineserver_running_for_prefix; then
         echo -e "${RED}Error:${RESET} Wine processes for this prefix are still running. Close them first (or run: proton killall), then retry." >&2
+        return 1
+    fi
+
+    if [ ! -e "$win_dir" ] && [ ! -L "$win_dir" ]; then
+        if proton_copy_default_windows "$tmpl" "$win_dir"; then
+            echo -e "${GREEN}Done:${RESET} Windows folder was missing; restored a fresh default from GE-Proton's template."
+            return 0
+        fi
+        echo -e "${RED}Error:${RESET} could not restore the default Windows folder from $tmpl." >&2
         return 1
     fi
 
@@ -1388,10 +1450,11 @@ proton_fix() {
     echo -e "${YELLOW}Fix:${RESET} reset the Windows folder in the shared prefix"
     echo "  Folder: $win_dir (${size:-unknown})"
     echo "  The current folder will be moved aside to a timestamped backup"
-    echo "  (nothing is deleted), and GE-Proton will recreate a fresh default"
-    echo "  Windows folder on the next launch. Installed programs elsewhere"
-    echo "  in the prefix are not touched. Custom files inside windows/"
-    echo "  (extra fonts, DLLs) will only remain in the backup."
+    echo "  (nothing is deleted), and a fresh default Windows folder will be"
+    echo "  restored from GE-Proton's default prefix template right away."
+    echo "  Installed programs elsewhere in the prefix are not touched."
+    echo "  Custom files inside windows/ (extra fonts, DLLs) will only remain"
+    echo "  in the backup."
 
     if [ "$yes" -ne 1 ]; then
         if [ -t 0 ]; then
@@ -1418,9 +1481,15 @@ proton_fix() {
         echo -e "${RED}Error:${RESET} could not move $win_dir aside; nothing was changed." >&2
         return 1
     fi
+    if ! proton_copy_default_windows "$tmpl" "$win_dir"; then
+        echo -e "${RED}Error:${RESET} could not restore the default Windows folder from $tmpl; restoring the backup." >&2
+        rm -rf -- "$win_dir"
+        mv "$backup" "$win_dir" 2>/dev/null || true
+        return 1
+    fi
     echo -e "${GREEN}Done:${RESET} Windows folder reset."
     echo "  Previous folder kept at: $backup"
-    echo "  A fresh Windows folder will be created by GE-Proton on the next launch."
+    echo "  Fresh default Windows folder restored from GE-Proton's template; the next launch populates it."
     echo "  To undo manually: move the backup back to $win_dir (while no Wine apps are running)."
     return 0
 }
@@ -1446,6 +1515,15 @@ proton_doctor() {
         *) _warn "prefix is not under the home folder ($HOME): $_pfx_norm (setup requires it under home)" ;;
     esac
     if [ -d "$(proton_drive_c_dir)" ]; then _ok "windows drive: $(proton_drive_c_dir)"; else _warn "windows drive not created yet (no launch has initialised the prefix)"; fi
+    local _wdir_check
+    _wdir_check="$(proton_drive_c_dir)/windows"
+    if [ -d "$_wdir_check" ]; then
+        if [ -d "$_wdir_check/system32" ] && [ -d "$_wdir_check/syswow64" ]; then
+            _ok "windows system folders intact (system32, syswow64)"
+        else
+            _bad "windows folder is damaged (system32/syswow64 missing or not directories); run: proton fix"
+        fi
+    fi
     if [ -w "$PROTON_CACHE_DIR" ]; then _ok "cache writable: $PROTON_CACHE_DIR"; else _bad "cache not writable: $PROTON_CACHE_DIR"; fi
     if [ -f "$PROTON_DIR/version" ]; then _ok "active version: $(proton_active_version)"; else _warn "no version file in $PROTON_DIR"; fi
 
@@ -1601,9 +1679,10 @@ Remove cached archives and temporary extraction dirs.
 .B fix [\fBreset-windows\fR] [\fB--yes\fR]
 Reset the Windows folder inside the shared prefix: the current
 \fIwindows\fR folder is moved aside to a timestamped backup
-(nothing is deleted) and GE-Proton recreates a fresh default Windows
-folder on the next launch. Confirmation is required (type yes, or
---yes non-interactively); refuses while Wine apps are running.
+(nothing is deleted) and a fresh default Windows folder is restored
+immediately from GE-Proton's default prefix template. Confirmation is
+required (type yes, or --yes non-interactively); refuses while Wine apps
+are running.
 .TP
 .B killall [\fB--all\fR [\fB--yes\fR]]
 Terminate wine/proton processes belonging to this prefix only (matched by their environment; graceful SIGTERM first). \fB--all\fR sweeps every Wine process of your user, other launchers included, and requires confirmation (or \fB--yes\fR when non-interactive).
@@ -7412,7 +7491,7 @@ proton_manage_tools() {
     elif [ "$out" = "fix" ]; then
         local _frc=0
         yad --window-icon="$(proton_gui_icon)" --question --title="Proton LW" --center --width=520 \
-            --text="Reset the Windows folder in the shared prefix?\n\nThe current windows folder will be moved aside to a timestamped backup (nothing is deleted) and GE-Proton will recreate a fresh default Windows folder on the next launch. Installed programs elsewhere in the prefix are not affected." \
+            --text="Reset the Windows folder in the shared prefix?\n\nThe current windows folder will be moved aside to a timestamped backup (nothing is deleted) and a fresh default Windows folder will be restored from GE-Proton's default prefix template. Installed programs elsewhere in the prefix are not affected." \
             --button="Cancel!gtk-cancel:1" --button="Reset Windows folder!gtk-delete:0" >/dev/null 2>&1 || _frc=$?
         if [ "$_frc" -eq 0 ]; then
             proton_manage_capture "Resetting Windows folder" "$PROTON_SELF" fix --yes || true
